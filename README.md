@@ -6,6 +6,8 @@ Save the last 30–120 seconds of gameplay with **F8**. Choose a window or monit
 
 **Preview software.** Check the capture status before playing. Missing devices, protected windows and unsupported drivers can interrupt recording. Performance varies by game and hardware.
 
+[Download for Windows](https://github.com/Tithiss/Fynroll/releases/latest/download/Fynroll-Windows.zip) · [Website](https://tithiss.github.io/Fynroll/) · [Release notes](https://github.com/Tithiss/Fynroll/releases/latest)
+
 ## Get started
 
 1. Open **Releases** and download **Fynroll-Windows.zip**. Extract it into a private, writable folder outside cloud sync. GitHub’s automatic source archives contain code only.
