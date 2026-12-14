@@ -90,10 +90,11 @@ pub fn download(url: &str, dest: &Path, limit: u64) -> Result<()> {
 }
 const ZIP: &str = "ffmpeg-9.1-essentials_build.zip";
 const FILE: &str = "ffmpeg-9.1-essentials_build/bin/ffmpeg.exe";
-const HASH: &str = "ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07";
+pub const NAME: &str = "Fynroll-ffmpeg-9.1.exe";
+pub const HASH: &str = "ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07";
 pub fn encoder() -> Result<PathBuf> {
     let root = std::env::current_dir()?;
-    let exe = root.join("Fynroll-ffmpeg-9.1.exe");
+    let exe = root.join(NAME);
     if !exe.exists() {
         let stage = temp(&root)?;
         let zip = stage.0.join("engine.zip");

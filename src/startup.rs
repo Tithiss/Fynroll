@@ -58,6 +58,11 @@ fn configure(path: &Path, target: &Path, set: Option<bool>) -> Result<bool> {
         Ok(path.try_exists()?)
     }
 }
+pub fn remove_owned() {
+    if let (Ok(path), Ok(target)) = (shortcut(), std::env::current_exe()) {
+        let _ = configure(&path, &target, Some(false));
+    }
+}
 pub struct Startup {
     enabled: bool,
     error: String,

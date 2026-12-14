@@ -85,7 +85,7 @@ impl App {
 
 ui.label(text(format!("Updates   /   Fynroll {}",updates::VERSION),20.,WHITE).font(bold(20.)));
 if ui.checkbox(&mut self.auto_update,"Check GitHub at startup").changed(){
-let ok=if self.auto_update{std::fs::remove_file("offline.flag")}else{std::fs::write("offline.flag","Disable automatic checks")};
+let ok=if self.auto_update{std::fs::remove_file(install::data("offline.flag"))}else{std::fs::write(install::data("offline.flag"),"Disable automatic checks")};
 if ok.is_err(){self.auto_update=!self.auto_update;self.update_note="Could not save your update preference.".into();}
 }
 if !self.update_note.is_empty(){ui.label(text(&self.update_note,14.,if self.available.is_some(){GREEN}else{DIM}));}

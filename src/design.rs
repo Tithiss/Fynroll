@@ -18,14 +18,14 @@ pub struct Design {
 }
 impl Design {
     pub fn new() -> Self {
-        let (compact, sort): (bool, usize) = std::fs::read("view.json")
+        let (compact, sort): (bool, usize) = std::fs::read(crate::install::data("view.json"))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
         Self {
             logo: None,
             saved: None,
-            stars: std::fs::read("favorites.json")
+            stars: std::fs::read(crate::install::data("favorites.json"))
                 .ok()
                 .and_then(|b| serde_json::from_slice(&b).ok())
                 .unwrap_or_default(),
@@ -638,7 +638,11 @@ impl App {
         }
         let view = (self.design.compact, self.design.sort);
         if view != original
-            && std::fs::write("view.json", serde_json::to_vec(&view).unwrap()).is_err()
+            && std::fs::write(
+                crate::install::data("view.json"),
+                serde_json::to_vec(&view).unwrap(),
+            )
+            .is_err()
         {
             self.bad = true;
             self.note = "Could not save your library layout.".into();
@@ -933,7 +937,7 @@ impl App {
                 self.design.stars.insert(key);
             }
             if std::fs::write(
-                "favorites.json",
+                crate::install::data("favorites.json"),
                 serde_json::to_vec(&self.design.stars).unwrap(),
             )
             .is_err()

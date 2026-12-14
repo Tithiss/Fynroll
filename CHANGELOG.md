@@ -1,5 +1,12 @@
 # Changes
 
+## 0.6.0 · 2026-12-14
+
+- Added Fynroll-Setup.exe with English and French setup, per-user installation, Start menu integration and an optional desktop shortcut.
+- Installed copies save recordings under Videos/Fynroll and preferences under Local AppData/Fynroll. Uninstall through Windows Settings without removing either.
+- Setup can copy clips, labels, favorites and preferences from an existing portable folder, skip conflicts and reuse a verified FFmpeg executable.
+- The portable ZIP and in-app GitHub updates remain available. Running Setup once switches from portable use to an installed copy.
+
 ## 0.5.0 · 2026-12-14
 
 - Replaced libobs with Windows Graphics Capture through FFmpeg and Rust WASAPI audio. Removed Setup.exe, OBS downloads and the dependency on VCRUNTIME140.dll.
@@ -18,4 +25,5 @@
 - Separate setup with verified archive extraction and offline support.
 
 Known limits include unsigned builds, manual updates, variable driver compatibility and loss of unsaved replay history when switching sources.
+
 

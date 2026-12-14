@@ -19,8 +19,21 @@ Copy-Item "$env:CARGO_TARGET_DIR/release/fynroll.exe" "$stage/Fynroll.exe"
 $files = @('Fynroll.exe','Source.zip') + $docs
 tar.exe -a -cf dist/Fynroll-Windows.zip -C $stage @files
 if ($LASTEXITCODE) {throw 'Package failed'}
-$hash = (Get-FileHash dist/Fynroll-Windows.zip -Algorithm SHA256).Hash.ToLowerInvariant()
-Set-Content -Encoding ascii dist/SHA256SUMS.txt "$hash  Fynroll-Windows.zip"
-
-
-
+$ErrorActionPreference='Stop'
+$root=Join-Path $env:CARGO_TARGET_DIR 'inno-6.7.4'
+$compiler=Join-Path $root 'ISCC.exe'
+if (!(Test-Path -LiteralPath $compiler)) {
+    $inno=Join-Path $env:CARGO_TARGET_DIR 'innosetup-6.7.4.exe'
+    Invoke-WebRequest -UseBasicParsing 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $inno
+    if ((Get-FileHash $inno).Hash -ne 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c') { throw 'Compiler checksum mismatch' }
+    $process=Start-Process -FilePath $inno -WindowStyle Hidden -Wait -PassThru -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /PORTABLE=1 /DIR=`"$root`""
+    if ($process.ExitCode -ne 0) {throw 'Compiler preparation failed'}
+}
+$version=(Get-Item "$stage/Fynroll.exe").VersionInfo.ProductVersion
+Set-Content -Encoding ascii "$stage/installed.flag" "Fynroll for Windows"
+& $compiler "/DStage=$stage" "/DVersion=$version" "/O$PWD/dist" "$PWD/scripts/Fynroll.iss"
+if ($LASTEXITCODE) {throw 'Installer compilation failed'}
+@('Fynroll-Setup.exe','Fynroll-Windows.zip') | ForEach-Object {
+  $hash=(Get-FileHash "dist/$_" -Algorithm SHA256).Hash.ToLowerInvariant()
+  "$hash  $_"
+} | Set-Content -Encoding ascii dist/SHA256SUMS.txt

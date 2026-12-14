@@ -2,6 +2,7 @@
 mod design;
 use design::*;
 mod engine;
+mod install;
 mod library;
 mod notify;
 mod preferences;
@@ -29,7 +30,31 @@ fn brand_pixels() -> &'static [u8] {
     include_bytes!(concat!(env!("OUT_DIR"), "/brand.rgba"))
 }
 fn main() -> eframe::Result {
-    std::env::set_current_dir(std::env::current_exe().unwrap().parent().unwrap()).unwrap();
+    match install::init() {
+        Ok(false) => return Ok(()),
+        Ok(true) => {}
+        Err(e) => {
+            if std::env::args_os()
+                .nth(1)
+                .is_some_and(|a| a == "--prepare-installed")
+            {
+                std::process::exit(1);
+            }
+            use windows::{
+                core::{w, HSTRING},
+                Win32::UI::WindowsAndMessaging::*,
+            };
+            unsafe {
+                MessageBoxW(
+                    None,
+                    &HSTRING::from(format!("Could not open Fynroll folders. {e}")),
+                    w!("Fynroll"),
+                    MB_OK | MB_ICONERROR,
+                );
+            }
+            return Ok(());
+        }
+    }
     if tray::existing(startup::background()) {
         return Ok(());
     }
@@ -173,7 +198,7 @@ impl App {
         if tray.is_none() && startup::background() {
             ctx.send_viewport_cmd(ViewportCommand::Visible(true));
         }
-        let dir = std::env::current_dir().unwrap().join("Clips");
+        let dir = install::clips();
         let _ = std::fs::create_dir_all(&dir);
         let (jobs, j) = channel::<PathBuf>();
         let (i, images) = channel();
@@ -205,7 +230,7 @@ impl App {
             available: None,
             ready: None,
             update_job: None,
-            auto_update: !std::path::Path::new("offline.flag").exists(),
+            auto_update: !install::data("offline.flag").exists(),
             update_note: String::new(),
             stored,
             startup: startup::Startup::load(),

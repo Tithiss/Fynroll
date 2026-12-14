@@ -1,13 +1,28 @@
 FYNROLL   /   WINDOWS 11 x64   /   PREVIEW
 
-Extract the ZIP into a private, writable folder. Open Fynroll.exe directly.
-No Setup.exe, OBS, administrator rights or separate DLL installation needed.
+Recommended installation
+Run Fynroll-Setup.exe. Setup installs under %LOCALAPPDATA%\Programs\Fynroll.
+Launch from Start. Clips go to Videos\Fynroll. Preferences go to
+%LOCALAPPDATA%\Fynroll. Quit from the tray before uninstalling via
+Windows Settings > Apps > Installed apps. Clips and preferences remain.
 
-First launch downloads and verifies FFmpeg 9.1 (~119 MB) from GitHub.
+Switching from portable 0.5.0 or later
+Disable launch at sign-in in the old copy and quit from the tray.
+Choose Copy clips and preferences in Setup. Select the folder that contains
+the old Fynroll.exe. Existing names are skipped. Files in the old folder
+are left intact. Verify your library before removing any originals.
+Re-enable launch at sign-in in Settings if desired.
+
+Portable option
+Extract Fynroll-Windows.zip to a writable folder and open Fynroll.exe.
+Clips and settings stay beside the portable app. In-app updates preserve
+your installation mode. No OBS or separate DLL installation is needed.
+
+Setup or first launch downloads and verifies FFmpeg 9.1 (~119 MB) from GitHub.
 Keep Fynroll-ffmpeg-9.1.exe beside Fynroll.exe after preparation.
 For offline use put this exact ZIP beside the app before first launch
 https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip
-Create an empty file named offline.flag beside Fynroll.exe to skip startup
+Create an empty file named offline.flag in the preferences folder to skip startup
 update checks before opening the app. You can also disable them in Settings.
 
 Capture starts automatically on your main screen with PC audio, mic off.
@@ -17,8 +32,7 @@ Record only with permission.
 
 Upgrading from 0.4.0
 Disable launch at sign-in in the old copy, then quit from the tray.
-Extract 0.5.0 into a fresh folder. Copy your Clips folder, favorites.json and
-view.json if present. Select your capture devices again and enable startup
+Use a fresh install and copy your recordings to the new clips folder. Select your capture devices again and enable startup
 if desired. The old capture identifiers differ. Do not copy old DLLs or Setup.
 
 Future updates
@@ -30,8 +44,9 @@ for updated docs and source. If necessary quit and restore the previous EXE.
 
 Preview builds are unsigned. Only install software from sources you trust.
 Never share a used folder. Share the original ZIP or the official link
-https://github.com/Tithiss/Fynroll/releases/latest/download/Fynroll-Windows.zip
+https://github.com/Tithiss/Fynroll/releases/latest/download/Fynroll-Setup.exe
 
 Disable launch at sign-in and quit before removing the folder. Save any
 recordings you want to keep. See PRIVACY.md, NOTICE.md and LICENSE.
 GPL version 3 or later, without warranty. Matching source in Source.zip.
+

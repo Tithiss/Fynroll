@@ -1,12 +1,12 @@
+use crate::install::data;
 use crate::worker::{Config, Devices};
 use anyhow::{ensure, Result};
-use std::path::Path;
 const PATH: &str = "settings.json";
 pub fn read() -> Result<Option<Config>> {
-    if !Path::new(PATH).exists() {
+    if !data(PATH).exists() {
         return Ok(None);
     }
-    let c: Config = serde_json::from_slice(&std::fs::read(PATH)?)?;
+    let c: Config = serde_json::from_slice(&std::fs::read(data(PATH))?)?;
     ensure!(
         c.q < crate::engine::MODES.len()
             && matches!(c.seconds, 30 | 60 | 90 | 120)
@@ -16,9 +16,9 @@ pub fn read() -> Result<Option<Config>> {
     Ok(Some(c))
 }
 pub fn store(c: &Config) -> Result<()> {
-    let path = "settings.json.tmp";
-    std::fs::write(path, serde_json::to_vec_pretty(c)?)?;
-    std::fs::rename(path, PATH)?;
+    let path = data("settings.json.tmp");
+    std::fs::write(&path, serde_json::to_vec_pretty(c)?)?;
+    std::fs::rename(path, data(PATH))?;
     Ok(())
 }
 pub fn first(d: &Devices) -> Config {
