@@ -1,0 +1,41 @@
+name: Build Windows preview
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate release version
+        shell: pwsh
+        run: |
+          $v = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$v") { throw 'Tag must match Cargo.toml' }
+      - run: ./scripts/package.ps1
+        shell: pwsh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*
+          if-no-files-found: error
+  draft:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$env:GITHUB_REF_NAME" Fynroll-Windows.zip SHA256SUMS.txt --repo "$env:GITHUB_REPOSITORY" --verify-tag --draft --title "Fynroll $env:GITHUB_REF_NAME | Instant replay for Windows" --notes "Windows 11 x64 preview. Extract Fynroll-Windows.zip and run Setup.exe first. Capture begins on launch. See START-HERE.txt for offline setup and upgrades. Unsigned build. Matching source included."

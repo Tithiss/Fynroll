@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fynroll · Instant replay for Windows</title>
+<meta name="description" content="Save the last 30–120 seconds of gameplay on your PC. Local MP4 replay, window capture, microphone mixing and NVENC.">
+<link rel="icon" href="icon.png">
+<style>
+*{box-sizing:border-box}body{margin:0 auto;width:min(1120px,90%);background:#101115;color:#f6f7fa;font:17px/1.55 system-ui,sans-serif}
+header,footer,.brand,.controls,.track{display:flex;align-items:center;gap:14px}header,footer,.track{justify-content:space-between}header{padding:26px 0;border-bottom:1px solid #303138}.brand{font-size:23px;font-weight:750;letter-spacing:-1px}img{border-radius:12px}
+a{color:inherit;text-underline-offset:5px}a:hover{color:#bbf86f}
+main{display:grid;grid-template-columns:1.15fr 1fr;gap:6%;align-items:center;padding:9vh 0}
+h1{font-size:clamp(54px,6.4vw,92px);letter-spacing:-.075em;line-height:1;margin:24px 0}em{color:#bbf86f;font-style:normal}small,.track{font:600 12px/1.5 ui-monospace,monospace;letter-spacing:1px;color:#c5b8ff}p,footer{color:#b4bac8}p{max-width:48ch}.controls{margin:30px 0 16px;flex-wrap:wrap}
+.cta{background:#bbf86f;color:#151619;font-weight:750;border-radius:12px;text-decoration:none;padding:15px 20px}.cta:hover{background:#d6ffa3;color:black}
+section{background:radial-gradient(ellipse at 50% 25%,#3b345c,transparent 65%),#1c1e26;border-radius:28px;padding:7%;border:1px solid #393944;box-shadow:0 16px 70px #08080b}
+kbd{display:block;width:46%;margin:13% auto 16%;text-align:center;font:700 clamp(46px,6vw,78px)/1.8 system-ui;color:#16161a;background:linear-gradient(150deg,#f9f8ff,#b9a2ff);border-radius:20px;box-shadow:0 10px #8970d7,0 16px 0 6px #151525,0 30px 44px #100f21;transform:rotate(-8deg)}
+.bars{display:flex;gap:3px;align-items:center;height:78px;border-right:2px solid white;padding-right:4px}.bars i{flex:1;background:#bbf86f;border-radius:4px}.track{letter-spacing:0;margin:8px 0}
+aside{display:grid;grid-template-columns:repeat(3,1fr);gap:4%;border-block:1px solid #303138;padding:34px 0}h2{font-size:19px;margin:0}aside p,footer,.fine{font-size:14px}footer{padding:28px 0;flex-wrap:wrap}
+@media(max-width:780px){main,aside{grid-template-columns:1fr;gap:24px}main{padding:42px 0}section{padding:22px}kbd{margin:6% auto 12%}}
+</style></head>
+<body><header><div class="brand"><img src="icon.png" width="42" height="42" alt="">Fynroll</div><a id="repo" href="../README.md">Project &amp; source ↗</a></header>
+<main><div><small>WINDOWS 11 x64 &nbsp; / &nbsp; PREVIEW</small>
+<h1>That last play.<br><em>Saved.</em></h1>
+<p>Hit F8 to keep the last 30 to 120 seconds. Fynroll saves an MP4 on your PC, ready to replay or share.</p>
+<div class="controls"><a class="cta" id="download" href="../dist/Fynroll-Windows.zip">Download for Windows ↓</a><a id="notes" href="../CHANGELOG.md">Release notes</a></div>
+<p class="fine">Unsigned preview. Extract the ZIP and run Setup.exe first. Setup verifies an official OBS download (~185 MB) or uses a local copy. No OBS installation needed.</p></div>
+<section aria-label="F8 saves a replay"><div class="track"><em>● REPLAY</em><span>1080p &nbsp; 60 FPS</span></div><kbd>F8</kbd><div class="bars" aria-hidden="true"></div><div class="track"><span>−00:30</span><em>NOW</em></div></section></main>
+<aside><div><h2>Choose what’s in frame</h2><p>Pick a window or monitor. Mix app or desktop sound with an optional microphone.</p></div><div><h2>Set your quality</h2><p>Pick 720p through 1440p. Use NVIDIA hardware encoding where available, with x264 as a fallback.</p></div><div><h2>Keep it local</h2><p>Capture starts on launch, with the mic off by default. Closing keeps it active. Quit from the tray to stop.</p></div></aside>
+<footer><span>Record with permission. Independent, open-source software.</span><a id="privacy" href="../PRIVACY.md">Privacy</a><a id="license" href="../LICENSE">GPL v3 or later</a></footer>
+<script>
+const bars=document.querySelector('.bars');
+for(let i=0;i<64;i++){const b=document.createElement('i');b.style.height=(9+76*Math.abs(Math.sin(i*.19)*Math.cos(i*.72)))+'%';bars.append(b)}
+const host=location.hostname, project=location.pathname.split('/')[1];
+if(host.endsWith('.github.io')&&/^[\w.-]+$/.test(project)){
+const base='https://github.com/'+host.split('.')[0]+'/'+project;
+for(const [id,path] of Object.entries({repo:'',download:'/releases/latest/download/Fynroll-Windows.zip',notes:'/releases/latest',privacy:'/blob/main/PRIVACY.md',license:'/blob/main/LICENSE'}))document.getElementById(id).href=base+path;
+}
+</script></body></html>

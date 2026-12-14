@@ -1,0 +1,11 @@
+# What stays on your PC
+
+Fynroll starts a rolling replay when opened, including optional background launch. First launch selects your main display and default playback device. The microphone defaults to off. A selected microphone stays selected across launches. Closing the window leaves capture running. Quit from the tray to stop.
+
+The app enumerates monitors, window titles, processes and audio devices. It can use the foreground program to name a screen clip. Desktop audio may include calls, notifications and music. Check the actual recording before sharing.
+
+Replay history is held in memory. Saving uses temporary files under Clips. Local files include MP4 video, text labels, device identifiers, window selections, preferences, library state and cache. Interrupted saves may leave temporary files. Optional sign-in launch creates a Windows Startup shortcut. Files are not encrypted by Fynroll. Keep the folder private. Backup and sync tools may copy it elsewhere.
+
+There is no app account, analytics service or built-in clip upload. Setup can request a release archive from GitHub after approval. Supplying the archive locally skips this download. Opening a release link or visiting the website contacts GitHub and its delivery providers, which can receive connection details such as IP addresses. See [GitHub privacy](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
+
+Disable sign-in launch and quit before removing local data. Back up recordings you want to keep. Avoid posting private recordings, paths, logs or settings in public issues.
