@@ -1,14 +1,14 @@
 use anyhow::{ensure, Context, Result};
 use std::{
-    fs::{File, OpenOptions},
+    fs,
+    fs::File,
     io::{Read, Seek, SeekFrom},
-    os::windows::fs::OpenOptionsExt,
     path::PathBuf,
     sync::OnceLock,
 };
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const BUILD: &str = env!("FYNROLL_BUILD");
+
 const META: &str = concat!(
     "Fynroll/1 ",
     env!("CARGO_PKG_VERSION"),
@@ -35,18 +35,15 @@ pub struct Release {
     pub build: u64,
 }
 fn semver(v: &str) -> Result<[u32; 3]> {
+    ensure!(
+        v.len() <= 32 && v.bytes().all(|b| b.is_ascii_digit() || b == b'.'),
+        "Invalid version"
+    );
     let mut parts = v.split('.');
     let mut number = || -> Result<u32> { Ok(parts.next().context("Incomplete version")?.parse()?) };
     let a = [number()?, number()?, number()?];
     ensure!(parts.next().is_none(), "Invalid version");
     Ok(a)
-}
-impl Release {
-    fn newer(&self) -> Result<bool> {
-        let disk = semver(&self.version)?;
-        let current = semver(VERSION)?;
-        Ok(disk > current || (disk == current && self.build > BUILD.parse()?))
-    }
 }
 fn inspect(f: &mut File) -> Result<Release> {
     let mut dos = [0; 64];
@@ -93,41 +90,176 @@ fn inspect(f: &mut File) -> Result<Release> {
     }
     anyhow::bail!("No Fynroll version information")
 }
-static RESTART: OnceLock<(PathBuf, File)> = OnceLock::new();
-fn candidate() -> Result<(PathBuf, File, Release)> {
-    let path = std::env::current_dir()?.join("Fynroll.exe");
-    ensure!(
-        !path.symlink_metadata()?.file_type().is_symlink(),
-        "Unexpected shortcut"
-    );
-    let mut f = OpenOptions::new().read(true).share_mode(1).open(&path)?;
-    let r = inspect(&mut f)?;
-    Ok((path, f, r))
+
+use crate::runtime;
+use std::path::Path;
+const API: &str = "https://api.github.com/repos/Tithiss/Fynroll/releases/latest";
+pub const PAGE: &str = "https://github.com/Tithiss/Fynroll/releases/latest";
+#[derive(Clone, Debug)]
+pub struct Update {
+    pub version: String,
+    sha: String,
+    size: u64,
 }
-pub fn check() -> Result<Option<Release>> {
-    // Reference the section in the running image as well as reading it on disk.
+#[derive(serde::Deserialize)]
+struct Entry {
+    tag_name: String,
+    prerelease: bool,
+    draft: bool,
+    assets: Vec<Asset>,
+}
+#[derive(serde::Deserialize)]
+struct Asset {
+    name: String,
+    size: u64,
+    digest: Option<String>,
+}
+fn parse(bytes: &[u8], current: &str) -> Result<Option<Update>> {
+    let entry: Entry = serde_json::from_slice(bytes)?;
+    let version = entry.tag_name.strip_prefix('v').context("Unexpected tag")?;
+    if entry.draft || entry.prerelease || semver(version)? <= semver(current)? {
+        return Ok(None);
+    }
+    let a = entry
+        .assets
+        .into_iter()
+        .find(|a| a.name == "Fynroll-Windows.zip")
+        .context("Missing Windows package")?;
+    let sha = a
+        .digest
+        .as_deref()
+        .and_then(|d| d.strip_prefix("sha256:"))
+        .context("Missing GitHub digest")?;
+    ensure!(
+        sha.len() == 64
+            && sha.bytes().all(|b| b.is_ascii_hexdigit())
+            && (1..=64_000_000).contains(&a.size),
+        "Invalid release metadata"
+    );
+    Ok(Some(Update {
+        version: version.to_owned(),
+        sha: sha.into(),
+        size: a.size,
+    }))
+}
+pub fn check() -> Result<Option<Update>> {
     std::hint::black_box(&STAMP);
-    let (_, _, r) = candidate()?;
-    Ok(r.newer()?.then_some(r))
+    let r = runtime::tool("curl.exe")?
+        .args([
+            "-q",
+            "--silent",
+            "--fail",
+            "--proto",
+            "=https",
+            "--max-time",
+            "15",
+            "--max-filesize",
+            "1048576",
+            "-A",
+            "Fynroll-Updater",
+            API,
+        ])
+        .output()?;
+    ensure!(r.status.success(), "GitHub unavailable. Retry later.");
+    parse(&r.stdout, VERSION)
 }
-pub fn prepare(expected: &Release) -> Result<()> {
-    let (path, file, actual) = candidate()?;
+pub struct Ready {
+    _stage: runtime::Temp,
+    exe: PathBuf,
+    hash: String,
+    version: String,
+}
+fn verify(file: &Path, u: &Update) -> Result<()> {
     ensure!(
-        actual == *expected && actual.newer()?,
-        "Build changed. Check again."
+        fs::metadata(file)?.len() == u.size && runtime::digest(&fs::read(file)?)? == u.sha,
+        "Update verification failed"
     );
-    RESTART
-        .set((path, file))
-        .map_err(|_| anyhow::anyhow!("Already restarting"))
+    Ok(())
+}
+fn extract(stage: runtime::Temp, u: &Update) -> Result<Ready> {
+    let zip = stage.0.join("release.zip");
+    verify(&zip, u)?;
+    let exe = stage.0.join("Fynroll.exe");
+    ensure!(
+        runtime::tool("tar.exe")?
+            .arg("-xf")
+            .arg(&zip)
+            .arg("-C")
+            .arg(&stage.0)
+            .arg("Fynroll.exe")
+            .status()?
+            .success(),
+        "Could not unpack release"
+    );
+    ensure!(
+        exe.symlink_metadata()?.file_type().is_file() && fs::metadata(&exe)?.len() < 128_000_000,
+        "Invalid executable"
+    );
+    let stamp = inspect(&mut File::open(&exe)?)?;
+    ensure!(stamp.version == u.version, "Version mismatch");
+    let hash = runtime::digest(&fs::read(&exe)?)?;
+    Ok(Ready {
+        _stage: stage,
+        exe,
+        hash,
+        version: u.version.clone(),
+    })
+}
+pub fn fetch(u: Update) -> Result<Ready> {
+    ensure!(semver(&u.version)? > semver(VERSION)?, "Not an upgrade");
+    let stage = runtime::temp(&std::env::current_dir()?)?;
+    let url = format!(
+        "https://github.com/Tithiss/Fynroll/releases/download/v{}/Fynroll-Windows.zip",
+        u.version
+    );
+    runtime::download(&url, &stage.0.join("release.zip"), u.size)?;
+    extract(stage, &u)
+}
+static RESTART: OnceLock<PathBuf> = OnceLock::new();
+fn swap(target: &Path, ready: &Ready) -> Result<()> {
+    ensure!(
+        target.symlink_metadata()?.file_type().is_file(),
+        "Not a regular app file"
+    );
+    ensure!(
+        runtime::digest(&fs::read(&ready.exe)?)? == ready.hash,
+        "Update changed"
+    );
+    let backup = target.with_extension("exe.previous");
+    if backup.exists() {
+        ensure!(
+            backup.symlink_metadata()?.file_type().is_file()
+                && inspect(&mut File::open(&backup)?).is_ok(),
+            "Move the existing backup first"
+        );
+    }
+    fs::rename(target, &backup).context("Cannot back up Fynroll.exe")?;
+    if let Err(err) = fs::rename(&ready.exe, target) {
+        fs::rename(&backup, target).context("Restore Fynroll.exe.previous manually")?;
+        return Err(err.into());
+    }
+    Ok(())
+}
+pub fn prepare(ready: &Ready) -> Result<()> {
+    let target = std::env::current_exe()?;
+    ensure!(
+        semver(&ready.version)? > semver(VERSION)? && RESTART.get().is_none(),
+        "Already updated"
+    );
+    swap(&target, ready)?;
+    let _ = RESTART.set(target);
+    Ok(())
 }
 pub fn relaunch() {
-    if let Some((path, _)) = RESTART.get() {
+    if let Some(path) = RESTART.get() {
         if std::process::Command::new(path).spawn().is_err() {
+            let backup = path.with_extension("exe.previous");
+            let _ = fs::rename(backup, path);
             use windows::{core::w, Win32::UI::WindowsAndMessaging::*};
             unsafe {
                 MessageBoxW(
                     None,
-                    w!("Fynroll could not restart. Open Fynroll.exe again."),
+                    w!("Restart failed. Check Fynroll.exe and its previous backup."),
                     w!("Fynroll"),
                     MB_OK | MB_ICONERROR,
                 );
@@ -139,17 +271,111 @@ pub fn relaunch() {
 mod tests {
     use super::*;
     #[test]
-    fn same_and_newer() {
-        let mut f = File::open(std::env::current_exe().unwrap()).unwrap();
-        std::hint::black_box(&STAMP);
-        let mut r = inspect(&mut f).unwrap();
-        assert_eq!(r.version, VERSION);
-        assert!(!r.newer().unwrap());
-        r.build += 1;
-        assert!(r.newer().unwrap());
-        r.version = "0.1.0".into();
-        assert!(!r.newer().unwrap());
-        r.version = "0.10.0".into();
-        assert!(r.newer().unwrap());
+    fn only_new_stable() {
+        let sample = |tag: &str, pre: bool, sha: &str| {
+            serde_json::to_vec(&serde_json::json!({"tag_name":tag,"draft":false,"prerelease":pre,"assets":[{"name":"Fynroll-Windows.zip","size":12,"digest":sha}]})).unwrap()
+        };
+        let sha = format!("sha256:{}", "a".repeat(64));
+        assert!(parse(&sample("v0.10.0", false, &sha), "0.5.0")
+            .unwrap()
+            .is_some());
+        for (v, p) in [("v0.5.0", false), ("v0.4.0", false), ("v1.0.0", true)] {
+            assert!(parse(&sample(v, p, &sha), "0.5.0").unwrap().is_none())
+        }
+        assert!(parse(&sample("v1.1.1", false, ""), VERSION).is_err());
+        assert!(semver("2.0.0/path").is_err());
+    }
+    #[test]
+    fn replacement() {
+        let stage = runtime::temp(&std::env::temp_dir()).unwrap();
+        let target = stage.0.join("Fynroll.exe");
+        fs::write(&target, b"old").unwrap();
+        let settings = stage.0.join("settings.json");
+        fs::write(&settings, b"keep").unwrap();
+        let new = stage.0.join("new.exe");
+        fs::write(&new, b"new").unwrap();
+        let mut ready = Ready {
+            exe: new,
+            hash: String::new(),
+            version: VERSION.into(),
+            _stage: stage,
+        };
+        assert!(swap(&target, &ready).is_err());
+        ready.hash = runtime::digest(b"new").unwrap();
+        swap(&target, &ready).unwrap();
+        assert_eq!(fs::read(&settings).unwrap(), b"keep");
+        assert_eq!(fs::read(&target).unwrap(), b"new");
+        assert_eq!(
+            fs::read(target.with_extension("exe.previous")).unwrap(),
+            b"old"
+        );
+    }
+    #[test]
+    fn running_replacement() -> Result<()> {
+        if std::env::var_os("FYNROLL_SWAP_TEST").is_none() {
+            let dir = runtime::temp(&std::env::temp_dir())?;
+            let copy = dir.0.join("Fynroll.exe");
+            fs::copy(std::env::current_exe()?, &copy)?;
+            let child = std::process::Command::new(copy)
+                .args(["--exact", "updates::tests::running_replacement"])
+                .env("FYNROLL_SWAP_TEST", "1")
+                .output()?;
+            ensure!(
+                child.status.success(),
+                "{}",
+                String::from_utf8_lossy(&child.stdout)
+            );
+            ensure!(dir.0.join("Fynroll.exe.previous").exists(), "No backup");
+        } else {
+            let target = std::env::current_exe()?;
+            ensure!(
+                target.file_name().unwrap() == "Fynroll.exe"
+                    && target
+                        .parent()
+                        .unwrap()
+                        .file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .starts_with(".fynroll-"),
+                "Invalid test directory"
+            );
+            let stage = runtime::temp(target.parent().unwrap())?;
+            let exe = stage.0.join("new.exe");
+            fs::copy(&target, &exe)?;
+            let ready = Ready {
+                hash: runtime::digest(&fs::read(&exe)?)?,
+                exe,
+                version: VERSION.into(),
+                _stage: stage,
+            };
+            swap(&target, &ready)?;
+            RESTART.set(target).unwrap();
+            let status = std::process::Command::new(RESTART.get().unwrap())
+                .args(["--exact", "updates::tests::only_new_stable"])
+                .status()?;
+            ensure!(status.success(), "Could not restart");
+        }
+        Ok(())
+    }
+    #[test]
+    #[ignore]
+    fn live_release() -> Result<()> {
+        let r = runtime::tool("curl.exe")?
+            .args(["-q", "-fsS", API])
+            .output()?;
+        let u = parse(&r.stdout, "0.0.0")?.unwrap();
+        let stage = runtime::temp(&std::env::temp_dir())?;
+        let path = stage.0.join("release.zip");
+        runtime::download(
+            &format!(
+                "https://github.com/Tithiss/Fynroll/releases/download/v{}/Fynroll-Windows.zip",
+                u.version
+            ),
+            &path,
+            u.size,
+        )?;
+        let ready = extract(stage, &u)?;
+        println!("Verified GitHub package {}", ready.version);
+        Ok(())
     }
 }

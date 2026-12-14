@@ -21,3 +21,8 @@
 .vs/
 .idea/
 Thumbs.db
+
+/offline.flag
+*.exe.previous
+/.fynroll-*/
+

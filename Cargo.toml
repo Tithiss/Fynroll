@@ -1,10 +1,11 @@
 [package]
 name = "fynroll"
 edition = "2021"
-version = "0.4.0"
+version = "0.5.0"
 license = "GPL-3.0-or-later"
 
 [dependencies]
+wasapi = '=0.28.0'
 raw-window-handle="0.6"
 serde={version="1",features=["derive"]}
 eframe = { path = "vendor/eframe", default-features = false, features = ["glow","default_fonts"] }

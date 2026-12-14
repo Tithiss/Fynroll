@@ -22,7 +22,7 @@ aside{display:grid;grid-template-columns:repeat(3,1fr);gap:4%;border-block:1px s
 <h1>That last play.<br><em>Saved.</em></h1>
 <p>Hit F8 to keep the last 30 to 120 seconds. Fynroll saves an MP4 on your PC, ready to replay or share.</p>
 <div class="controls"><a class="cta" id="download" href="../dist/Fynroll-Windows.zip">Download for Windows ↓</a><a id="notes" href="../CHANGELOG.md">Release notes</a></div>
-<p class="fine">Unsigned preview. Extract the ZIP and run Setup.exe first. Setup verifies an official OBS download (~185 MB) or uses a local copy. No OBS installation needed.</p></div>
+<p class="fine">Unsigned preview. Extract the ZIP and open Fynroll.exe. First launch prepares FFmpeg (~119 MB). No OBS required. Future updates are available in Settings.</p></div>
 <section aria-label="F8 saves a replay"><div class="track"><em>● REPLAY</em><span>1080p &nbsp; 60 FPS</span></div><kbd>F8</kbd><div class="bars" aria-hidden="true"></div><div class="track"><span>−00:30</span><em>NOW</em></div></section></main>
 <aside><div><h2>Choose what’s in frame</h2><p>Pick a window or monitor. Mix app or desktop sound with an optional microphone.</p></div><div><h2>Set your quality</h2><p>Pick 720p through 1440p. Use NVIDIA hardware encoding where available, with x264 as a fallback.</p></div><div><h2>Keep it local</h2><p>Capture starts on launch, with the mic off by default. Closing keeps it active. Quit from the tray to stop.</p></div></aside>
 <footer><span>Record with permission. Independent, open-source software.</span><a id="privacy" href="../PRIVACY.md">Privacy</a><a id="license" href="../LICENSE">GPL v3 or later</a></footer>
@@ -35,3 +35,4 @@ const base='https://github.com/'+host.split('.')[0]+'/'+project;
 for(const [id,path] of Object.entries({repo:'',download:'/releases/latest/download/Fynroll-Windows.zip',notes:'/releases/latest',privacy:'/blob/main/PRIVACY.md',license:'/blob/main/LICENSE'}))document.getElementById(id).href=base+path;
 }
 </script></body></html>
+

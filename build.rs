@@ -43,12 +43,7 @@ END
 "#
     );
     fs::write(out.join("Fynroll.rc"), &rc).unwrap();
-    fs::write(
-        out.join("Setup.rc"),
-        rc.replace("Fynroll.exe", "Setup.exe")
-            .replace("Instant Replay", "Setup"),
-    )
-    .unwrap();
+
     let kit = PathBuf::from(env::var_os("ProgramFiles(x86)").unwrap()).join("Windows Kits/10/bin");
     let tool = env::var_os("RC")
         .map(PathBuf::from)
@@ -61,7 +56,7 @@ END
                 .max()
         })
         .unwrap_or("rc.exe".into());
-    for (bin, name) in [("fynroll", "Fynroll"), ("setup", "Setup")] {
+    for (bin, name) in [("fynroll", "Fynroll")] {
         assert!(Command::new(&tool)
             .current_dir(&out)
             .arg("/nologo")

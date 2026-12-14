@@ -1,30 +1,37 @@
 FYNROLL   /   WINDOWS 11 x64   /   PREVIEW
 
-1. Extract the full ZIP to a private, writable folder. Keep the files together.
-2. Run Setup.exe. Wait for the completion dialog. No administrator access needed.
-3. Open Fynroll.exe. Capture starts immediately on your main screen with PC
-   audio. Microphone starts off. Press F8 to save. Closing keeps capture on.
-   Quit from the taskbar tray to stop. Record only with permission.
+Extract the ZIP into a private, writable folder. Open Fynroll.exe directly.
+No Setup.exe, OBS, administrator rights or separate DLL installation needed.
 
-Setup asks before downloading the official OBS Windows ZIP (~185 MB).
-No OBS installation is needed. Setup checks the SHA-256 before extraction.
-Offline option: put this exact ZIP beside Setup.exe before running it.
-https://github.com/obsproject/obs-studio/releases/download/32.1.0/OBS-Studio-32.1.0-Windows-x64.zip
-SHA-256 7c742f250dc1355ca4a7ccfbcd07a1b63f53ea46f4e052bce2426d8d324ee90d
+First launch downloads and verifies FFmpeg 9.1 (~119 MB) from GitHub.
+Keep Fynroll-ffmpeg-9.1.exe beside Fynroll.exe after preparation.
+For offline use put this exact ZIP beside the app before first launch
+https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip
+Create an empty file named offline.flag beside Fynroll.exe to skip startup
+update checks before opening the app. You can also disable them in Settings.
 
-If Windows reports a missing MSVC library, use Microsoft's x64 runtime
-https://aka.ms/vs/17/release/vc_redist.x64.exe
-These preview builds are unsigned. Verify the download before running it.
-Do not bypass security alerts or install individual DLLs from other sites.
+Capture starts automatically on your main screen with PC audio, mic off.
+Choose your window or screen and devices in Settings. Press F8 to save.
+Closing keeps capture active. Quit from the taskbar tray to stop.
+Record only with permission.
 
-Updates
-Quit from the tray first. Back up Clips and settings.json. Extract the new
-release over the existing folder, run Setup again, then open Fynroll.
-Never send your used folder to someone else. Share the original ZIP.
+Upgrading from 0.4.0
+Disable launch at sign-in in the old copy, then quit from the tray.
+Extract 0.5.0 into a fresh folder. Copy your Clips folder, favorites.json and
+view.json if present. Select your capture devices again and enable startup
+if desired. The old capture identifiers differ. Do not copy old DLLs or Setup.
 
-Removal
-Disable launch at sign-in, quit, and move any clips you want to keep
-somewhere safe before deleting the dedicated app folder.
+Future updates
+Settings > Check for updates > Download update > Install and restart.
+The app checks GitHub's SHA-256 digest and embedded version. It replaces
+Fynroll.exe and keeps Fynroll.exe.previous. Clips and settings stay here.
+Restarting clears unsaved replay history. Download the matching release ZIP
+for updated docs and source. If necessary quit and restore the previous EXE.
 
-See PRIVACY.md and NOTICE.md. GPL version 3 or later, without warranty.
-The companion Source.zip contains the matching project and build scripts.
+Preview builds are unsigned. Only install software from sources you trust.
+Never share a used folder. Share the original ZIP or the official link
+https://github.com/Tithiss/Fynroll/releases/latest/download/Fynroll-Windows.zip
+
+Disable launch at sign-in and quit before removing the folder. Save any
+recordings you want to keep. See PRIVACY.md, NOTICE.md and LICENSE.
+GPL version 3 or later, without warranty. Matching source in Source.zip.

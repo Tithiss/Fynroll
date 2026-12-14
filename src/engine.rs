@@ -1,242 +1,192 @@
-use anyhow::{ensure, Result};
-use serde_json::{json, Value};
+use crate::{runtime, sound};
+use anyhow::{ensure, Context, Result};
 use std::{
-    ffi::{c_char, c_void, CStr, CString},
-    ptr::null_mut as nil,
-    sync::atomic::{AtomicBool, Ordering},
+    collections::VecDeque,
+    io::{BufReader, Read, Write},
+    os::windows::process::CommandExt,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::{
+        atomic::{AtomicBool, AtomicI32, Ordering::Relaxed},
+        mpsc, Arc, Mutex,
+    },
     thread,
     time::{Duration, Instant},
 };
-type P = *mut c_void;
-type S = *const c_char;
-#[repr(C)]
-struct Video {
-    dll: S,
-    fps: u32,
-    den: u32,
-    w: u32,
-    h: u32,
-    ow: u32,
-    oh: u32,
-    format: i32,
-    adapter: u32,
-    gpu: bool,
-    cs: i32,
-    range: i32,
-    scale: i32,
-}
-#[link(name = "obs", kind = "raw-dylib")]
-extern "C" {
-    fn obs_startup(l: S, c: S, p: P) -> bool;
-    fn obs_shutdown();
-    fn obs_add_data_path(p: S);
-    fn obs_reset_video(v: *mut Video) -> i32;
-    fn obs_reset_audio(a: *const [u32; 2]) -> bool;
-    fn obs_open_module(m: *mut P, path: S, data: S) -> i32;
-    fn obs_init_module(m: P) -> bool;
-    fn obs_post_load_modules();
-    fn obs_get_source_properties(id: S) -> P;
-    fn obs_properties_get(p: P, s: S) -> P;
-    fn obs_property_list_item_name(p: P, i: usize) -> S;
-    fn obs_property_list_item_string(p: P, i: usize) -> S;
-    fn obs_property_list_item_count(p: P) -> usize;
-    fn obs_properties_destroy(p: P);
-    fn obs_data_create_from_json(s: S) -> P;
-    fn obs_data_release(p: P);
-    fn obs_source_create(id: S, n: S, s: P, h: P) -> P;
-    fn obs_source_release(s: P);
-    fn obs_source_get_width(s: P) -> u32;
-    fn obs_source_get_height(s: P) -> u32;
-    fn obs_scene_create_private(n: S) -> P;
-    fn obs_scene_release(s: P);
-    fn obs_scene_get_source(s: P) -> P;
-    fn obs_scene_add(s: P, v: P) -> P;
-    fn obs_sceneitem_set_bounds_type(i: P, t: i32);
-    fn obs_sceneitem_set_bounds(i: P, v: *const [f32; 2]);
-    fn obs_set_output_source(i: u32, s: P);
-    fn obs_output_create(id: S, n: S, s: P, h: P) -> P;
-    fn obs_output_release(o: P);
-    fn obs_video_encoder_create(id: S, n: S, s: P, h: P) -> P;
-    fn obs_get_encoder_codec(id: S) -> S;
-    fn obs_audio_encoder_create(id: S, n: S, s: P, i: usize, h: P) -> P;
-    fn obs_encoder_release(e: P);
-    fn obs_get_video() -> P;
-    fn obs_get_audio() -> P;
-    fn obs_encoder_set_video(e: P, v: P);
-    fn obs_encoder_set_audio(e: P, v: P);
-    fn obs_output_set_video_encoder(o: P, e: P);
-    fn obs_output_set_audio_encoder(o: P, e: P, i: usize);
-    fn obs_output_start(o: P) -> bool;
-    fn obs_output_get_last_error(o: P) -> S;
-    fn obs_output_active(o: P) -> bool;
-    fn obs_output_force_stop(o: P);
-    fn obs_output_get_total_frames(o: P) -> i32;
-    fn obs_output_get_proc_handler(o: P) -> P;
-    fn obs_output_get_signal_handler(o: P) -> P;
-    fn signal_handler_connect(h: P, s: S, f: unsafe extern "C" fn(P, P), p: P);
-    fn proc_handler_call(h: P, s: S, cd: P) -> bool;
-    fn obs_wait_for_destroy_queue() -> bool;
-}
-fn cs(s: &str) -> CString {
-    CString::new(s).unwrap()
-}
-unsafe fn string(s: S) -> String {
-    if s.is_null() {
-        String::new()
-    } else {
-        CStr::from_ptr(s).to_string_lossy().into_owned()
-    }
-}
-unsafe fn video(w: u32, h: u32, fps: u32) -> Result<()> {
-    let mut v = Video {
-        dll: c"libobs-d3d11".as_ptr(),
-        fps,
-        den: 1,
-        w,
-        h,
-        ow: w,
-        oh: h,
-        format: 2,
-        adapter: 0,
-        gpu: true,
-        cs: 2,
-        range: 1,
-        scale: 2,
-    };
-    let r = obs_reset_video(&mut v);
-    ensure!(r == 0, "Direct3D setup failed ({r})");
-    Ok(())
-}
-static CPU: AtomicBool = AtomicBool::new(false);
-pub fn encoder_name() -> &'static str {
-    if CPU.load(Ordering::Relaxed) {
-        "CPU (x264)"
-    } else {
-        "NVENC"
-    }
-}
-pub struct Engine;
-impl Engine {
-    pub fn init() -> Result<Self> {
-        unsafe {
-            obs_add_data_path(c"data/libobs/".as_ptr());
-            ensure!(
-                obs_startup(c"en-US".as_ptr(), c"cache".as_ptr(), nil()),
-                "Capture startup failed"
-            );
-            let e = Self;
-            ensure!(obs_reset_audio(&[48000, 2]), "Audio startup failed");
-            video(320, 180, 2)?;
-            for id in [
-                "win-wasapi",
-                "win-capture",
-                "obs-ffmpeg",
-                "obs-nvenc",
-                "obs-x264",
-            ] {
-                if id == "obs-x264"
-                    && !obs_get_encoder_codec(c"obs_nvenc_h264_tex".as_ptr()).is_null()
-                {
-                    continue;
-                }
-                if id == "obs-nvenc" && !std::path::Path::new("modules/obs-nvenc.dll").exists() {
-                    continue;
-                }
-                let mut m = nil();
-                // No win-capture data directory: no compatibility updater or game hook files.
-                let r = obs_open_module(
-                    &mut m,
-                    cs(&format!("modules/{id}.dll")).as_ptr(),
-                    cs(&format!("data/{id}")).as_ptr(),
-                );
-                let ok = r == 0 && obs_init_module(m);
-                ensure!(ok || id == "obs-nvenc", "Could not load {id} ({r})");
-            }
-            obs_post_load_modules();
-            CPU.store(
-                obs_get_encoder_codec(c"obs_nvenc_h264_tex".as_ptr()).is_null(),
-                Ordering::Relaxed,
-            );
-            Ok(e)
-        }
-    }
-    pub fn choices(&self, id: &str, key: &str) -> Vec<(String, String)> {
-        unsafe {
-            let mut r = vec![];
-            let p = obs_get_source_properties(cs(id).as_ptr());
-            if !p.is_null() {
-                let prop = obs_properties_get(p, cs(key).as_ptr());
-                if !prop.is_null() {
-                    for i in 0..obs_property_list_item_count(prop) {
-                        let name = string(obs_property_list_item_name(prop, i));
-                        let val = string(obs_property_list_item_string(prop, i));
-                        if !val.is_empty() && val != "default" {
-                            r.push((name, val));
-                        }
-                    }
-                }
-                obs_properties_destroy(p);
-            }
-            r
-        }
-    }
-}
-impl Drop for Engine {
-    fn drop(&mut self) {
-        unsafe {
-            obs_wait_for_destroy_queue();
-            obs_shutdown()
-        }
-    }
-}
-struct Object(P, unsafe extern "C" fn(P));
-impl Drop for Object {
-    fn drop(&mut self) {
-        unsafe { (self.1)(self.0) }
-    }
-}
-fn obj(p: P, f: unsafe extern "C" fn(P), name: &str) -> Result<Object> {
-    ensure!(!p.is_null(), "Cannot create {name}");
-    Ok(Object(p, f))
-}
-fn data(v: Value) -> Result<Object> {
-    unsafe {
-        obj(
-            obs_data_create_from_json(cs(&v.to_string()).as_ptr()),
-            obs_data_release,
-            "settings",
-        )
-    }
-}
-fn source(id: &str, name: &str, v: Value) -> Result<Object> {
-    unsafe {
-        obj(
-            obs_source_create(cs(id).as_ptr(), cs(name).as_ptr(), data(v)?.0, nil()),
-            obs_source_release,
-            id,
-        )
-    }
-}
-static SAVED: AtomicBool = AtomicBool::new(false);
-unsafe extern "C" fn saved(_: P, _: P) {
-    SAVED.store(true, Ordering::Release);
-}
+use windows::{
+    core::PWSTR,
+    Win32::{Foundation::*, Graphics::Gdi::*, System::Threading::*, UI::WindowsAndMessaging::*},
+};
 pub const MODES: [(&str, u32, u32, u32, u32); 4] = [
     ("Light", 1280, 720, 30, 5000),
     ("Balanced", 1920, 1080, 30, 9000),
     ("Smooth", 1920, 1080, 60, 15000),
     ("Ultra", 2560, 1440, 60, 25000),
 ];
+static CPU: AtomicBool = AtomicBool::new(false);
+pub fn encoder_name() -> &'static str {
+    if CPU.load(Relaxed) {
+        "CPU (x264)"
+    } else {
+        "NVENC"
+    }
+}
+struct Source {
+    label: String,
+    id: String,
+    handle: usize,
+    pid: u32,
+}
+fn wide(b: &[u16]) -> String {
+    String::from_utf16_lossy(b.split(|x| *x == 0).next().unwrap())
+}
+unsafe extern "system" fn screen(m: HMONITOR, _: HDC, _: *mut RECT, p: LPARAM) -> BOOL {
+    let mut info = MONITORINFOEXW::default();
+    info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+    if GetMonitorInfoW(m, &mut info.monitorInfo).as_bool() {
+        let r = info.monitorInfo.rcMonitor;
+        let label = format!(
+            "{}x{} @ {},{} {}",
+            r.right - r.left,
+            r.bottom - r.top,
+            r.left,
+            r.top,
+            if info.monitorInfo.dwFlags & 1 != 0 {
+                "Primary"
+            } else {
+                ""
+            }
+        );
+        (*(p.0 as *mut Vec<Source>)).push(Source {
+            label,
+            id: wide(&info.szDevice),
+            handle: m.0 as usize,
+            pid: 0,
+        });
+    }
+    TRUE
+}
+unsafe extern "system" fn window(h: HWND, p: LPARAM) -> BOOL {
+    if !IsWindowVisible(h).as_bool()
+        || GetWindowTextLengthW(h) == 0
+        || GetWindowLongW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW.0 as i32 != 0
+    {
+        return TRUE;
+    }
+    let mut pid = 0;
+    GetWindowThreadProcessId(h, Some(&mut pid));
+    if pid == std::process::id() {
+        return TRUE;
+    }
+    let mut title = [0u16; 1024];
+    if GetWindowTextW(h, &mut title) == 0 {
+        return TRUE;
+    }
+    let Ok(proc) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+        return TRUE;
+    };
+    let mut buf = [0u16; 2048];
+    let mut len = 2048;
+    let ok =
+        QueryFullProcessImageNameW(proc, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len);
+    let _ = CloseHandle(proc);
+    if ok.is_ok() {
+        let path = wide(&buf);
+        let name = path.rsplit('\\').next().unwrap();
+        let label = format!("[{name}]: {}", wide(&title));
+        (*(p.0 as *mut Vec<Source>)).push(Source {
+            id: label.clone(),
+            label,
+            handle: h.0 as usize,
+            pid,
+        });
+    }
+    TRUE
+}
+fn sources(monitor: bool) -> Vec<Source> {
+    let mut out = Vec::new();
+    let p = LPARAM(&mut out as *mut Vec<Source> as isize);
+    unsafe {
+        if monitor {
+            let _ = EnumDisplayMonitors(HDC::default(), None, Some(screen), p);
+        } else {
+            let _ = EnumWindows(Some(window), p);
+        }
+    }
+    out
+}
+fn command(path: &Path) -> Command {
+    let mut cmd = Command::new(path);
+    cmd.creation_flags(0x08000000)
+        .args(["-hide_banner", "-loglevel", "error", "-nostdin"])
+        .stderr(Stdio::null());
+    cmd
+}
+pub struct Engine(PathBuf);
+impl Engine {
+    pub fn init() -> Result<Self> {
+        let _ = wasapi::initialize_mta();
+        Ok(Self(runtime::encoder()?))
+    }
+    pub fn choices(&self, kind: &str, _: &str) -> Vec<(String, String)> {
+        match kind {
+            "wasapi_input_capture" => sound::devices(true),
+            "wasapi_output_capture" => sound::devices(false),
+            _ => sources(kind == "monitor_capture")
+                .into_iter()
+                .map(|s| (s.label, s.id))
+                .collect(),
+        }
+    }
+}
+pub fn idle() {}
+#[derive(Default)]
+struct Ring {
+    parts: VecDeque<(i32, Arc<Vec<u8>>)>,
+    tail: Vec<u8>,
+    start: i32,
+}
+impl Ring {
+    fn read(&mut self, packet: &[u8; 188], frame: i32, limit: i32) {
+        let pid = u16::from_be_bytes([packet[1] & 31, packet[2]]);
+        // The muxer emits PAT/PMT immediately before each closed GOP.
+        if pid == 0 && !self.tail.is_empty() && frame > self.start {
+            self.parts
+                .push_back((self.start, Arc::new(std::mem::take(&mut self.tail))));
+            self.start = frame;
+            while self.parts.len() > 1 && self.parts[1].0 <= frame - limit {
+                self.parts.pop_front();
+            }
+        }
+        self.tail.extend_from_slice(packet);
+    }
+    fn snapshot(&self, min: i32) -> Vec<Arc<Vec<u8>>> {
+        let mut v: Vec<_> = self
+            .parts
+            .iter()
+            .filter(|(at, _)| *at >= min)
+            .map(|p| p.1.clone())
+            .collect();
+        v.push(Arc::new(self.tail.clone()));
+        v
+    }
+}
 pub struct Session {
-    out: Object,
-    src: Object,
-    _scene: Object,
     pub since: Instant,
     pub fps: u32,
+    child: Mutex<Child>,
+    count: Arc<AtomicI32>,
+    ring: Arc<Mutex<Ring>>,
+    limit: i32,
+    exe: PathBuf,
+    dir: PathBuf,
+    done: Arc<AtomicBool>,
+    failed: Arc<AtomicBool>,
+    gpu: bool,
 }
 impl Session {
     pub fn start(
-        _e: &Engine,
+        e: &Engine,
         kind: &str,
         id: &str,
         pc: &str,
@@ -245,206 +195,295 @@ impl Session {
         seconds: u32,
         dir: &str,
     ) -> Result<Self> {
-        unsafe {
-            let (_, w, h, fps, rate) = MODES[q];
-            video(w, h, fps)?;
-            let settings = match kind {
-                "window_capture" => {
-                    json!({"window":id,"method":2,"priority":1,"cursor":true,"client_area":true})
-                }
-                "monitor_capture" => json!({"monitor_id":id,"capture_cursor":true}),
-                "ffmpeg_source" => json!({"is_local_file":true,"local_file":id,"looping":true}),
-                _ => anyhow::bail!("Unknown source"),
-            };
-            let src = source(kind, "Picture", settings)?;
-            let scene = obj(
-                obs_scene_create_private(c"Replay".as_ptr()),
-                obs_scene_release,
-                "scene",
-            )?;
-            let add = |s: P| -> Result<P> {
-                let i = obs_scene_add(scene.0, s);
-                ensure!(!i.is_null(), "Failed adding source");
-                Ok(i)
-            };
-            let i = add(src.0)?;
-            obs_sceneitem_set_bounds_type(i, 2);
-            obs_sceneitem_set_bounds(i, &[w as f32, h as f32]);
-            if !pc.is_empty() {
-                let a = if pc == "app" {
-                    source(
-                        "wasapi_process_output_capture",
-                        "Program",
-                        json!({"window":id,"priority":1}),
-                    )?
-                } else {
-                    source("wasapi_output_capture", "PC", json!({"device_id":pc}))?
-                };
-                add(a.0)?;
-            }
-            if !mic.is_empty() {
-                let a = source(
-                    "wasapi_input_capture",
-                    "Microphone",
-                    json!({"device_id":mic}),
-                )?;
-                add(a.0)?;
-            }
-            let cpu = CPU.load(Ordering::Relaxed);
-            let v = if cpu {
-                data(
-                    json!({"rate_control":"CBR","bitrate":rate,"keyint_sec":1,"preset":"ultrafast","tune":"zerolatency","x264opts":format!("keyint={} scenecut=0",fps/4)}),
-                )?
-            } else {
-                data(
-                    json!({"rate_control":"cbr","bitrate":rate,"keyint_sec":1,"opts":format!("keyint={}",fps/4),"preset":"p3","multipass":"disabled","lookahead":false,"adaptive_quantization":false,"bf":0}),
-                )?
-            };
-            let enc = obj(
-                obs_video_encoder_create(
-                    if cpu {
-                        c"obs_x264"
-                    } else {
-                        c"obs_nvenc_h264_tex"
-                    }
-                    .as_ptr(),
-                    cs(encoder_name()).as_ptr(),
-                    v.0,
-                    nil(),
-                ),
-                obs_encoder_release,
-                encoder_name(),
-            )?;
-            let a = obj(
-                obs_audio_encoder_create(
-                    c"ffmpeg_aac".as_ptr(),
-                    c"Stereo".as_ptr(),
-                    data(json!({"bitrate":192}))?.0,
-                    0,
-                    nil(),
-                ),
-                obs_encoder_release,
-                "AAC",
-            )?;
-            obs_encoder_set_video(enc.0, obs_get_video());
-            obs_encoder_set_audio(a.0, obs_get_audio());
-            let settings = data(
-                json!({"directory":dir,"format":"replay-%CCYY%MM%DD-%hh%mm%ss","extension":"mp4","max_time_sec":seconds,"max_size_mb":128*(seconds/30)}),
-            )?;
-            let out = obj(
-                obs_output_create(
-                    c"replay_buffer".as_ptr(),
-                    c"Buffer".as_ptr(),
-                    settings.0,
-                    nil(),
-                ),
-                obs_output_release,
-                "replay buffer",
-            )?;
-            obs_output_set_video_encoder(out.0, enc.0);
-            obs_output_set_audio_encoder(out.0, a.0, 0);
-            signal_handler_connect(
-                obs_output_get_signal_handler(out.0),
-                c"saved".as_ptr(),
-                saved,
-                nil(),
-            );
-            obs_set_output_source(0, obs_scene_get_source(scene.0));
-            let session = Self {
-                out,
-                src,
-                _scene: scene,
-                since: Instant::now(),
-                fps,
-            };
-            ensure!(
-                obs_output_start(session.out.0),
-                "{} could not start. Close other recorders. {}",
-                encoder_name(),
-                string(obs_output_get_last_error(session.out.0))
-            );
-            Ok(session)
+        let (_, w, h, fps, rate) = MODES[q];
+        let monitor = kind == "monitor_capture";
+        let (input, pid) = if cfg!(test) && kind == "pattern" {
+            (format!("testsrc2=size={w}x{h}:rate={fps},realtime"), 0)
+        } else {
+            let source = sources(monitor)
+                .into_iter()
+                .find(|s| s.id == id)
+                .context("Source unavailable")?;
+            let key = if monitor { "hmonitor" } else { "hwnd" };
+            (format!("gfxcapture={key}={}:width={w}:height={h}:resize_mode=scale_aspect:max_framerate={fps}:output_fmt=bgra",source.handle),source.pid)
+        };
+        let gpu = !CPU.load(Relaxed);
+        let mut cmd = command(&e.0);
+        let filter = if kind == "pattern" {
+            input
+        } else if gpu {
+            input
+        } else {
+            format!("{input},hwdownload,format=bgra,format=yuv420p")
+        };
+        cmd.args([
+            "-f",
+            "f32le",
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
+            "-probesize",
+            "32",
+            "-analyzeduration",
+            "1",
+            "-i",
+            "pipe:0",
+            "-filter_complex",
+            &format!("{filter}[v]"),
+            "-map",
+            "[v]",
+            "-map",
+            "0:a",
+            "-r",
+            &fps.to_string(),
+            "-fps_mode",
+            "cfr",
+        ]);
+        if gpu {
+            cmd.args([
+                "-c:v",
+                "h264_nvenc",
+                "-preset",
+                "p3",
+                "-tune",
+                "ll",
+                "-rc",
+                "cbr",
+                "-zerolatency",
+                "1",
+            ]);
+        } else {
+            cmd.args([
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-tune",
+                "zerolatency",
+                "-sc_threshold",
+                "0",
+            ]);
         }
+        let rate = format!("{rate}k");
+        cmd.args([
+            "-b:v",
+            &rate,
+            "-maxrate",
+            &rate,
+            "-bufsize",
+            &rate,
+            "-g",
+            &(fps / 2).to_string(),
+            "-bf",
+            "0",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "160k",
+            "-f",
+            "mpegts",
+            "-pat_period",
+            "3600",
+            "-muxdelay",
+            "0",
+            "-flush_packets",
+            "1",
+            "pipe:1",
+        ]);
+        #[cfg(test)]
+        cmd.stderr(Stdio::inherit());
+        let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+        let pipe = child.stdin.take().unwrap();
+        let (tx, rx) = mpsc::sync_channel(1);
+        let (pc, mic) = (pc.to_string(), mic.to_string());
+        let failed = Arc::new(AtomicBool::new(false));
+        let err = failed.clone();
+        thread::spawn(move || {
+            if let Err(e) = sound::feed(pipe, pc, mic, pid, tx.clone()) {
+                let _ = tx.try_send(Err(e));
+                err.store(true, Relaxed);
+            }
+        });
+        let status = rx
+            .recv_timeout(Duration::from_secs(8))
+            .context("Audio startup timed out")
+            .and_then(|r| r);
+        if let Err(e) = status {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(e.context("Audio capture unavailable. Check your devices."));
+        }
+        let mut output = BufReader::with_capacity(65536, child.stdout.take().unwrap());
+        let ring = Arc::new(Mutex::new(Ring::default()));
+        let r = ring.clone();
+        let count = Arc::new(AtomicI32::new(0));
+        let n = count.clone();
+        let limit = (seconds * fps) as i32;
+        thread::spawn(move || {
+            let mut pkt = [0; 188];
+            let mut frames = 0;
+            while output.read_exact(&mut pkt).is_ok() && pkt[0] == 0x47 {
+                r.lock().unwrap().read(&pkt, frames, limit);
+                if pkt[1] & 0x5f == 0x41 && pkt[2] == 0 {
+                    frames += 1;
+                    n.store(frames, Relaxed);
+                }
+            }
+        });
+        Ok(Self {
+            child: Mutex::new(child),
+            ring,
+            count,
+            limit,
+            fps,
+            since: Instant::now(),
+            exe: e.0.clone(),
+            dir: dir.into(),
+            done: Arc::new(AtomicBool::new(false)),
+            failed,
+            gpu,
+        })
     }
     pub fn frames(&self) -> i32 {
-        unsafe { obs_output_get_total_frames(self.out.0) }
+        self.count.load(Relaxed)
     }
     pub fn picture(&self) -> bool {
-        unsafe { obs_source_get_width(self.src.0) > 0 && obs_source_get_height(self.src.0) > 0 }
+        self.frames() > 0
     }
     pub fn active(&self) -> bool {
-        unsafe { obs_output_active(self.out.0) }
+        self.child.lock().unwrap().try_wait().ok() == Some(None) && !self.failed.load(Relaxed)
     }
     pub fn save(&self) -> Result<()> {
-        unsafe {
-            ensure!(self.picture() && self.active(), "Source unavailable");
-            SAVED.store(false, Ordering::Release);
-            let mut cd = [0usize; 8];
-            ensure!(
-                proc_handler_call(
-                    obs_output_get_proc_handler(self.out.0),
-                    c"save".as_ptr(),
-                    cd.as_mut_ptr().cast()
-                ),
-                "Save failed"
-            );
-            Ok(())
-        }
+        ensure!(self.picture(), "No video yet");
+        let bytes = self
+            .ring
+            .lock()
+            .unwrap()
+            .snapshot(self.frames() - self.limit);
+        let out = self.dir.join("replay.mp4");
+        let mut child = command(&self.exe)
+            .args([
+                "-n",
+                "-f",
+                "mpegts",
+                "-i",
+                "pipe:0",
+                "-map",
+                "0:v",
+                "-map",
+                "0:a",
+                "-c",
+                "copy",
+                "-bsf:a",
+                "aac_adtstoasc",
+                "-movflags",
+                "+faststart",
+            ])
+            .arg(&out)
+            .stdin(Stdio::piped())
+            .spawn()?;
+        let done = self.done.clone();
+        let failed = self.failed.clone();
+        thread::spawn(move || {
+            let mut pipe = child.stdin.take().unwrap();
+            let wrote = bytes.iter().all(|b| pipe.write_all(b).is_ok());
+            drop(pipe);
+            if !child.wait().is_ok_and(|s| s.success()) || !wrote {
+                let _ = std::fs::remove_file(out);
+                failed.store(true, Relaxed);
+            }
+            done.store(true, Relaxed);
+        });
+        Ok(())
     }
     pub fn saved(&self) -> bool {
-        SAVED.swap(false, Ordering::AcqRel)
+        self.done.swap(false, Relaxed)
     }
 }
 impl Drop for Session {
     fn drop(&mut self) {
-        unsafe {
-            if self.active() {
-                obs_output_force_stop(self.out.0);
-                for _ in 0..100 {
-                    if !self.active() {
-                        break;
-                    }
-                    thread::sleep(Duration::from_millis(10));
-                }
-            }
-            obs_set_output_source(0, nil());
+        let child = self.child.get_mut().unwrap();
+        if self.gpu
+            && self.count.load(Relaxed) == 0
+            && (child.try_wait().ok().flatten().is_some()
+                || self.since.elapsed() > Duration::from_secs(7))
+        {
+            CPU.store(true, Relaxed);
         }
-    }
-}
-pub fn idle() {
-    unsafe {
-        obs_wait_for_destroy_queue();
-        let _ = video(320, 180, 2);
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
 
 #[test]
-#[ignore = "Needs a prepared runtime and synthetic media"]
-fn replay_media() -> anyhow::Result<()> {
+#[ignore]
+fn replay_media() -> Result<()> {
     let dir = std::env::var("FYNROLL_TEST_RUNTIME")?;
     std::env::set_current_dir(&dir)?;
+    CPU.store(std::env::var_os("FYNROLL_CPU").is_some(), Relaxed);
     let engine = Engine::init()?;
-    println!("Using {}", encoder_name());
-    let session = Session::start(
-        &engine,
-        "ffmpeg_source",
-        &std::env::var("FYNROLL_TEST_MEDIA")?,
-        "",
-        "",
-        0,
-        30,
-        &dir,
-    )?;
-    thread::sleep(Duration::from_secs(4));
-    assert!(session.frames() > 0);
-    session.save()?;
+    let long = std::env::var_os("FYNROLL_LONG_TEST").is_some();
+    let s = if std::env::var_os("FYNROLL_WINDOW_TEST").is_some() {
+        let mut player = Command::new(std::env::var("TEST_PLAYER")?)
+            .creation_flags(0x08000000)
+            .args([
+                "-nostats",
+                "-loglevel",
+                "error",
+                "-window_title",
+                "FynrollSynthetic123",
+                "-x",
+                "400",
+                "-y",
+                "240",
+                "-volume",
+                "1",
+                "-autoexit",
+                "-loop",
+                "3",
+            ])
+            .arg(std::env::var("TEST_MEDIA")?)
+            .spawn()?;
+        let pid = player.id();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_secs(8));
+            let _ = player.kill();
+            let _ = player.wait();
+        });
+        thread::sleep(Duration::from_secs(1));
+        let win = sources(false)
+            .into_iter()
+            .find(|x| x.pid == pid && x.label.ends_with("]: FynrollSynthetic123"))
+            .context("Missing test window")?;
+        Session::start(&engine, "window_capture", &win.id, "app", "", 0, 3, &dir)?
+    } else {
+        Session::start(
+            &engine,
+            "pattern",
+            "",
+            "",
+            "",
+            0,
+            if long { 30 } else { 3 },
+            &dir,
+        )?
+    };
+    thread::sleep(Duration::from_secs(if long { 33 } else { 5 }));
+    println!(
+        "{} frames {} parts {}",
+        encoder_name(),
+        s.frames(),
+        s.ring.lock().unwrap().parts.len()
+    );
+    ensure!(s.frames() > 90, "missing frames");
+    s.save()?;
     for _ in 0..100 {
-        thread::sleep(Duration::from_millis(100));
-        if session.saved() {
-            drop(session);
-            idle();
+        if s.saved() {
+            ensure!(!s.failed.load(Relaxed), "save failed");
             return Ok(());
         }
+        thread::sleep(Duration::from_millis(100));
     }
-    anyhow::bail!("Save timed out")
+    anyhow::bail!("timeout")
 }

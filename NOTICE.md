@@ -4,6 +4,7 @@ Fynroll contributors, 2026. Project code and original artwork are offered under 
 
 The Windows build uses Rust dependencies listed in Cargo.lock. See [third-party license texts](THIRD_PARTY_NOTICES.txt), including the bundled font notices. The local eframe 0.31.1 copy from [egui](https://github.com/emilk/egui) is used under MIT. The native integration was modified on 2026-12-14 to respect hidden startup.
 
-Setup obtains components separately from [OBS Studio 32.1.0](https://github.com/obsproject/obs-studio/tree/32.1.0), including libobs, Windows capture, WASAPI, NVENC, x264 and FFmpeg components. See the [upstream license](https://github.com/obsproject/obs-studio/blob/32.1.0/COPYING), [FFmpeg licensing](https://ffmpeg.org/legal.html) and [x264](https://www.videolan.org/developers/x264.html). These projects retain their respective copyrights and licenses. No endorsement is implied. Do not redistribute an initialized app folder as a release.
+Fynroll uses Windows Graphics Capture through a separate [FFmpeg 9.1 executable](https://github.com/GyanD/codexffmpeg/releases/tag/9.1) obtained on the user's machine. The Gyan Essentials build identifies its license as GPL v3. See its accompanying README and LICENSE in the upstream ZIP, [FFmpeg source](https://github.com/FFmpeg/FFmpeg/commit/74e4393595), [FFmpeg licensing](https://ffmpeg.org/legal.html) and [x264](https://www.videolan.org/developers/x264.html). These projects retain their own rights. No endorsement is implied. Share only the original Fynroll release ZIP.
 
 The software does not confer recording, publication or codec patent rights. Check the requirements that apply to your intended use and jurisdiction. Respect privacy, obtain appropriate permission and avoid recording protected content.
+

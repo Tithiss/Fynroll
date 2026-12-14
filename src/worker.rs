@@ -167,11 +167,18 @@ pub fn spawn(
             ctx.request_repaint();
         };
 
-        let engine = match Engine::init() {
-            Ok(e) => e,
-            Err(e) => {
-                emit(Event::Error(e.to_string()));
-                return;
+        let engine = loop {
+            match Engine::init() {
+                Ok(e) => break e,
+                Err(e) => {
+                    emit(Event::Error(format!("Encoder unavailable. {e} Retrying…")));
+                    if matches!(
+                        rx.recv_timeout(Duration::from_secs(30)),
+                        Ok(Cmd::Exit) | Err(RecvTimeoutError::Disconnected)
+                    ) {
+                        return;
+                    }
+                }
             }
         };
         // A hidden window may not receive its first UI frame until restored.
@@ -273,11 +280,7 @@ pub fn spawn(
                         };
                         if !c.screen {
                             anyhow::ensure!(
-                                sources
-                                    .iter()
-                                    .filter(|x| x.1.split(':').next() == c.id.split(':').next())
-                                    .count()
-                                    == 1,
+                                sources.iter().filter(|x| x.1 == c.id).count() == 1,
                                 "Multiple windows have this title. Choose a screen instead."
                             )
                         }

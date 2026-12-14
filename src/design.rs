@@ -395,6 +395,8 @@ impl App {
             "Check capture"
         } else if self.saving {
             "Saving clip…"
+        } else if !self.loaded {
+            "Preparing capture…"
         } else if self.waiting {
             "Applying settings…"
         } else if saved {

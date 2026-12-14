@@ -6,8 +6,8 @@ $out = [Text.StringBuilder]::new()
 function AddNotice($s) { [void]$out.AppendLine($s) }
 AddNotice "Fynroll | Windows x64 dependency notices including build tools"
 AddNotice "See LICENSE for Fynroll. Upstream components retain their own licenses."
-AddNotice "OBS Studio 32.1.0 and its dependencies are acquired separately by the user."
-AddNotice "Source and acknowledgments: https://github.com/obsproject/obs-studio/tree/32.1.0"
+AddNotice "FFmpeg 9.1 is fetched separately from https://github.com/GyanD/codexffmpeg/releases/tag/9.1"
+AddNotice "FFmpeg source https://github.com/FFmpeg/FFmpeg/commit/74e4393595"
 $apache = Join-Path (Split-Path ($packages | Where-Object name -eq 'anyhow').manifest_path) 'LICENSE-APACHE'
 $boost = Join-Path (Split-Path ($packages | Where-Object name -eq 'error-code').manifest_path) 'LICENSE'
 foreach ($p in ($packages | Sort-Object name,version)) {
@@ -27,3 +27,4 @@ foreach ($p in ($packages | Sort-Object name,version)) {
  foreach ($f in $files) {AddNotice $f.Name; AddNotice ([IO.File]::ReadAllText($f.FullName))}
 }
 [IO.File]::WriteAllText("$PWD\THIRD_PARTY_NOTICES.txt",$out.ToString())
+

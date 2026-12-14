@@ -5,7 +5,9 @@ mod engine;
 mod library;
 mod notify;
 mod preferences;
+mod runtime;
 mod settings;
+mod sound;
 mod startup;
 mod tray;
 mod updates;
@@ -56,7 +58,10 @@ fn main() -> eframe::Result {
 struct App {
     design: Design,
     settings_page: bool,
-    available: Option<updates::Release>,
+    available: Option<updates::Update>,
+    ready: Option<updates::Ready>,
+    update_job: Option<Receiver<anyhow::Result<preferences::ResultKind>>>,
+    auto_update: bool,
     update_note: String,
     tray: Option<tray::Tray>,
     stored: Option<Config>,
@@ -193,11 +198,14 @@ impl App {
             c.id.clear();
         }
         let (tx, rx, t) = spawn(ctx.clone(), dir.clone(), c.clone(), first_run);
-        Self {
+        let mut app = Self {
             tray,
             design: Design::new(),
             settings_page: false,
             available: None,
+            ready: None,
+            update_job: None,
+            auto_update: !std::path::Path::new("offline.flag").exists(),
             update_note: String::new(),
             stored,
             startup: startup::Startup::load(),
@@ -219,10 +227,19 @@ impl App {
             hotkey: false,
             secs: 0,
             picture: false,
-            note: "Initializing capture devices…".into(),
+            note: if std::path::Path::new("Fynroll-ffmpeg-9.1.exe").exists() {
+                "Initializing capture devices…"
+            } else {
+                "Preparing FFmpeg from GitHub (119 MB)…"
+            }
+            .into(),
             bad: false,
             query: String::new(),
+        };
+        if app.auto_update {
+            app.check_updates(ctx, false);
         }
+        app
     }
     fn reload(&mut self) {
         let mut old: std::collections::HashMap<_, _> = self
@@ -450,8 +467,9 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.events(ctx);
-        if tray::check_requested() {
-            self.check_updates(true);
+        self.poll_update();
+        if tray::check_requested() && self.auto_update {
+            self.check_updates(ctx, false);
         }
         let before = self.c.clone();
         self.dashboard(ctx);
