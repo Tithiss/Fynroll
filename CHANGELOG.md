@@ -1,5 +1,12 @@
 # Changes
 
+## 0.7.0 · 2026-12-15
+
+- Choose 720p, 1080p or 1440p independently of 24, 30, 60 or 120 FPS.
+- Assign global shortcuts for 30, 60, 90 and 120 seconds. New profiles start with only F8 for 30 seconds. Upgrades keep the previous F8 duration and recording preset.
+- Pick a separate duration for the Save button. All shortcuts share one rolling recording, and changing shortcuts keeps capture running.
+- Added shortcut conflict feedback, animated resolution and FPS controls, smoother page and clip transitions, and a pulse when a save completes.
+
 ## 0.6.0 · 2026-12-14
 
 - Added Fynroll-Setup.exe with English and French setup, per-user installation, Start menu integration and an optional desktop shortcut.

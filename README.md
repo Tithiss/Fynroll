@@ -2,7 +2,7 @@
 
 # Fynroll · Instant replay for Windows
 
-Save the last 30–120 seconds of gameplay with **F8**. Choose a window or monitor, mix in your mic, and browse MP4 clips on your PC. Built in Rust for Windows 11 x64. No account or OBS Studio installation required.
+Press **F8** to save the last 30 seconds by default. Assign more shortcuts for longer replays. Choose a window or monitor, mix in your mic, and browse MP4 clips on your PC. Built in Rust for Windows 11 x64. No account or OBS Studio installation required.
 
 **Preview software.** Check the capture status before playing. Missing devices, protected windows and unsupported drivers can interrupt recording. Performance varies by game and hardware.
 
@@ -16,14 +16,21 @@ Save the last 30–120 seconds of gameplay with **F8**. Choose a window or monit
 4. Press **F8**. A sound and notification confirm a save. Only elapsed footage is available while warming up. Open the library to play your clips.
 5. Closing the window keeps recording. Choose **Quit** in the system tray to stop. Launch at sign-in is optional.
 
-| Preset | Resolution | FPS | Target video rate |
-|---|---|---|---|
-| Light | 720p | 30 | 5 Mbps |
-| Balanced | 1080p | 30 | 9 Mbps |
-| Smooth | 1080p | 60 | 15 Mbps |
-| Ultra | 1440p | 60 | 25 Mbps |
+## Replay shortcuts and quality
 
-NVIDIA NVENC is preferred. When unavailable, x264 uses CPU time. Try Light if gameplay slows down.
+Under **Settings → Replay shortcuts**, assign a different key to each duration. Fresh installs have **F8 → 30 s**. The 60, 90 and 120 second rows start empty. Pick **F9** in the 60 second row to keep both available. Click a duration to choose what **Save clip** saves. Use **Clear** to release a key, or **Reset** to restore the defaults.
+
+Use function keys F1–F11 or F13–F24, optionally with modifiers. Add Ctrl or Alt to use letters or digits. Avoid combinations you need in other apps. Unavailable shortcuts are flagged and retried. Changing shortcuts keeps the current recording active and adjusts how much history is retained. A newly enabled longer replay needs time to fill.
+
+Set resolution and FPS independently. The table shows target video rates in Mbps.
+
+| Resolution | 24 FPS | 30 FPS | 60 FPS | 120 FPS |
+|---|---:|---:|---:|---:|
+| 720p | 4 | 5 | 8 | 14 |
+| 1080p | 8 | 9 | 15 | 26 |
+| 1440p | 13 | 15 | 25 | 42 |
+
+Fynroll prefers NVENC and falls back to CPU encoding. Higher rates use more resources. Actual frame delivery depends on the source, hardware and game. Try 720p at 30 FPS if gameplay slows down.
 
 Installed copies save clips in **Videos → Fynroll** and preferences in `%LOCALAPPDATA%\Fynroll`. To uninstall, quit from the tray and use Windows Settings → Apps → Installed apps. Clips and preferences are retained.
 

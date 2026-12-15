@@ -1,4 +1,8 @@
-use crate::{engine::*, library};
+use crate::{
+    engine::*,
+    library,
+    shortcuts::{self, Keys, Registered},
+};
 use eframe::egui;
 use std::{
     path::PathBuf,
@@ -8,12 +12,7 @@ use std::{
 };
 use windows::{
     core::PWSTR,
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        System::Threading::*,
-        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
+    Win32::{Foundation::*, Graphics::Gdi::*, System::Threading::*, UI::WindowsAndMessaging::*},
 };
 pub type Choices = Vec<(String, String)>;
 #[derive(Default)]
@@ -62,9 +61,27 @@ pub struct Config {
     pub pc: String,
     pub mic: String,
     pub q: usize,
+    #[serde(default)]
+    pub fps: u32,
+    #[serde(default)]
+    pub keys: Keys,
     pub seconds: u32,
 }
+impl Config {
+    pub fn capacity(&self) -> u32 {
+        shortcuts::capacity(&self.keys, self.seconds)
+    }
+    pub fn same_capture(&self, other: &Self) -> bool {
+        self.screen == other.screen
+            && self.id == other.id
+            && self.pc == other.pc
+            && self.mic == other.mic
+            && self.q == other.q
+            && self.fps == other.fps
+    }
+}
 pub enum Cmd {
+    Bindings(Keys, u32),
     Refresh,
     Apply(u64, Option<Config>),
     Save,
@@ -72,10 +89,10 @@ pub enum Cmd {
 }
 pub enum Event {
     Devices(Devices),
-    Started(u64, bool),
+    Started(u64, [bool; 4]),
     Status(u32, bool),
     Saving,
-    HotkeyReady,
+    Bindings(u64, [bool; 4]),
     Saved(String),
     Error(String),
     Stopped(u64),
@@ -137,7 +154,8 @@ fn identity(c: &Config) -> (String, String) {
     } else {
         stem
     };
-    let (_, _, h, f, _) = MODES[c.q];
+    let (_, h) = RESOLUTIONS[c.q];
+    let f = c.fps;
     let src = if c.screen {
         format!("  /  {}", c.label.split("  ·").next().unwrap())
     } else {
@@ -189,7 +207,7 @@ pub fn spawn(
         emit(Event::Devices(devices));
         let mut session: Option<Session> = None;
         let mut config = Config::default();
-        let mut hk = false;
+        let mut hk = Registered::default();
         let mut last_frame = (0, Instant::now());
         let mut retry_key = Instant::now();
         let mut pending: Option<(Instant, String, String, u32)> = None;
@@ -213,7 +231,7 @@ pub fn spawn(
                 Err(RecvTimeoutError::Disconnected) => Some(Cmd::Exit),
                 _ => None,
             };
-            let mut save = false;
+            let mut save = None;
             let mut stop = false;
             match cmd {
                 Some(Cmd::Refresh) => {
@@ -227,7 +245,24 @@ pub fn spawn(
                     let delay = if id == 1 || next.is_none() { 0 } else { 320 };
                     change = Some((Instant::now() + Duration::from_millis(delay), next));
                 }
-                Some(Cmd::Save) => save = true,
+                Some(Cmd::Save) => save = Some(config.seconds),
+                Some(Cmd::Bindings(keys, seconds)) => {
+                    if let Some((_, Some(c))) = &mut change {
+                        c.keys = keys;
+                        c.seconds = seconds;
+                    }
+                    if let Some(s) = &session {
+                        if config.keys != keys {
+                            hk.release();
+                            hk.register(&keys);
+                            config.keys = keys;
+                        }
+                        config.seconds = seconds;
+                        s.resize(config.capacity());
+                        emit(Event::Bindings(revision, hk.active));
+                        last = None;
+                    }
+                }
                 Some(Cmd::Exit) => {
                     quitting = true;
                     change = None;
@@ -240,12 +275,7 @@ pub fn spawn(
                 && change.as_ref().is_some_and(|(at, _)| Instant::now() >= *at)
             {
                 let (_, next) = change.take().unwrap();
-                if hk {
-                    unsafe {
-                        let _ = UnregisterHotKey(HWND::default(), 42);
-                    }
-                    hk = false;
-                }
+                hk.release();
                 if session.is_some() {
                     drop(session.take());
                     idle();
@@ -291,7 +321,8 @@ pub fn spawn(
                             &c.pc,
                             &c.mic,
                             c.q,
-                            c.seconds,
+                            c.fps,
+                            c.capacity(),
                             &stage.to_string_lossy(),
                         )
                     };
@@ -303,11 +334,8 @@ pub fn spawn(
                             retry_key = Instant::now() + Duration::from_secs(5);
                             emit(Event::Devices(devices));
                             last = None;
-                            hk = unsafe {
-                                RegisterHotKey(HWND::default(), 42, MOD_NOREPEAT, VK_F8.0 as u32)
-                                    .is_ok()
-                            };
-                            emit(Event::Started(revision, hk));
+                            hk.register(&config.keys);
+                            emit(Event::Started(revision, hk.active));
                         }
                         Err(e) => {
                             idle();
@@ -322,36 +350,22 @@ pub fn spawn(
                 }
             }
             if let Some(s) = session.as_ref() {
-                if !hk && Instant::now() >= retry_key {
+                if Instant::now() >= retry_key {
                     retry_key = Instant::now() + Duration::from_secs(5);
-                    hk = unsafe {
-                        RegisterHotKey(HWND::default(), 42, MOD_NOREPEAT, VK_F8.0 as u32).is_ok()
-                    };
-                    if hk {
-                        emit(Event::HotkeyReady);
+                    let old = hk.active;
+                    hk.register(&config.keys);
+                    if old != hk.active {
+                        emit(Event::Bindings(revision, hk.active));
                     }
                 }
-                if hk {
-                    unsafe {
-                        let mut msg = MSG::default();
-                        while PeekMessageW(
-                            &mut msg,
-                            HWND::default(),
-                            WM_HOTKEY,
-                            WM_HOTKEY,
-                            PM_REMOVE,
-                        )
-                        .as_bool()
-                        {
-                            save = true;
-                        }
-                    }
+                if save.is_none() && pending.is_none() && change.is_none() && !quitting {
+                    save = hk.poll();
                 }
                 let frames = s.frames();
                 if frames != last_frame.0 {
                     last_frame = (frames, Instant::now());
                 }
-                let seconds = (frames.max(0) as u32 / s.fps).min(config.seconds);
+                let seconds = s.available();
                 let state = (seconds, s.picture());
                 if last != Some(state) {
                     emit(Event::Status(seconds, state.1));
@@ -386,17 +400,16 @@ pub fn spawn(
                         "Save timed out. Check free disk space and the buffer folder.".into(),
                     ));
                 }
-                if save && change.is_none() && pending.is_none() && !stop && !quitting {
+                if save.is_some() && change.is_none() && pending.is_none() && !stop && !quitting {
                     if seconds == 0 {
                         emit(Event::Error(
                             "Waiting for the first second of video.".into(),
                         ));
                     } else {
-                        match s.save() {
-                            Ok(()) => {
+                        match s.save(save.unwrap()) {
+                            Ok(length) => {
                                 let (n, d) = identity(&config);
-                                let length = ((frames.max(0) as u32 + s.fps / 2) / s.fps)
-                                    .min(config.seconds);
+
                                 pending = Some((
                                     Instant::now(),
                                     n,
@@ -411,12 +424,7 @@ pub fn spawn(
                 }
             }
             if (stop || quitting) && pending.is_none() {
-                if hk {
-                    unsafe {
-                        let _ = UnregisterHotKey(HWND::default(), 42);
-                    }
-                    hk = false;
-                }
+                hk.release();
                 drop(session.take());
                 idle();
                 let _ = std::fs::remove_dir(&stage);

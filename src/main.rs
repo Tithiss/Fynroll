@@ -8,14 +8,16 @@ mod notify;
 mod preferences;
 mod runtime;
 mod settings;
+mod shortcuts;
 mod sound;
 mod startup;
 mod tray;
 mod updates;
 mod worker;
 use eframe::egui::*;
-use engine::MODES;
+use engine::{RATES, RESOLUTIONS};
 use library::*;
+use shortcuts::LENGTHS;
 use std::{path::PathBuf, sync::mpsc::*, thread};
 use worker::Event;
 use worker::*;
@@ -106,7 +108,8 @@ struct App {
     active: bool,
     waiting: bool,
     saving: bool,
-    hotkey: bool,
+    registered: [bool; 4],
+    rebinding: bool,
     secs: u32,
     picture: bool,
     note: String,
@@ -150,6 +153,40 @@ fn select(ui: &mut Ui, k: &str, list: &Choices, id: &mut String, empty: &str) {
             .response
             .on_hover_text(title);
     });
+}
+fn segments(ui: &mut Ui, name: &str, items: &[&str], mut active: usize) -> usize {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.), Sense::hover());
+    let step = (rect.width() - 6.) / items.len() as f32;
+    let p = ui.painter().clone();
+    p.rect_filled(rect, 11., BG);
+    let cell = |i: f32| Rect::from_min_size(rect.min + vec2(3. + i * step, 3.), vec2(step, 34.));
+    for (i, _) in items.iter().enumerate() {
+        let res = ui
+            .interact(cell(i as f32), ui.id().with((name, i)), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand);
+        if res.clicked() {
+            active = i;
+        }
+        let hover = ui.ctx().animate_bool_with_time(res.id, res.hovered(), 0.12);
+        if hover > 0. {
+            p.rect_filled(res.rect, 8., INPUT.gamma_multiply(hover));
+        }
+    }
+    let pos = ui
+        .ctx()
+        .animate_value_with_time(ui.id().with(name), active as f32, 0.18);
+    p.rect_filled(cell(pos), 8., GREEN);
+    for (i, title) in items.iter().enumerate() {
+        let tint = (1. - (pos - i as f32).abs()).clamp(0., 1.);
+        p.text(
+            cell(i as f32).center(),
+            Align2::CENTER_CENTER,
+            *title,
+            bold(14.),
+            WHITE.lerp_to_gamma(BG, tint),
+        );
+    }
+    active
 }
 fn btn(ui: &mut Ui, s: &str, w: f32, h: f32, on: bool) -> Response {
     ui.add_sized(
@@ -249,7 +286,8 @@ impl App {
             active: false,
             waiting: true,
             saving: false,
-            hotkey: false,
+            registered: [false; 4],
+            rebinding: false,
             secs: 0,
             picture: false,
             note: if std::path::Path::new("Fynroll-ffmpeg-9.1.exe").exists() {
@@ -326,14 +364,10 @@ impl App {
                     self.picture = false;
                     self.waiting = false;
                     self.active = true;
-                    self.hotkey = h;
-                    self.note = if h {
-                        "F8 works while Fynroll is minimized."
-                    } else {
-                        "F8 is in use. Save with the button."
-                    }
-                    .into();
-                    self.bad = !h;
+                    self.registered = h;
+                    self.rebinding = false;
+                    self.note = "Replay active.".into();
+                    self.bad = false;
                 }
                 Event::Stopped(id) => {
                     if id != self.revision {
@@ -355,10 +389,11 @@ impl App {
                         self.bad = false;
                     }
                 }
-                Event::HotkeyReady => {
-                    self.hotkey = true;
-                    self.bad = false;
-                    self.note = "F8 is available.".into();
+                Event::Bindings(id, keys) => {
+                    if self.revision == id {
+                        self.registered = keys;
+                        self.rebinding = false;
+                    }
                 }
                 Event::Saving => {
                     self.saving = true;
@@ -451,37 +486,16 @@ impl App {
                 "Device unavailable",
             );
             label(ui, "VIDEO QUALITY");
-            let mut quality = self.c.q.to_string();
-            let opts = MODES
-                .iter()
-                .enumerate()
-                .map(|(i, (n, _, h, f, _))| {
-                    (format!("{n}   ·   {h}p   /   {f} fps"), i.to_string())
-                })
-                .collect();
-            select(ui, "q", &opts, &mut quality, "Quality");
-            self.c.q = quality.parse().unwrap();
-            label(ui, "REPLAY LENGTH");
-            ui.horizontal(|ui| {
-                for n in [30, 60, 90, 120] {
-                    if btn(
-                        ui,
-                        &format!("{n} s"),
-                        (w - 24.) / 4.,
-                        34.,
-                        self.c.seconds == n,
-                    )
-                    .clicked()
-                    {
-                        self.c.seconds = n;
-                    }
-                }
-            });
+            self.c.q = segments(ui, "quality", &["720p", "1080p", "1440p"], self.c.q);
+            label(ui, "FRAME RATE   /   FPS");
+            let i = RATES.iter().position(|&n| n == self.c.fps).unwrap_or(1);
+            self.c.fps = RATES[segments(ui, "fps", &["24", "30", "60", "120"], i)];
+            ui.add_space(4.);
             ui.label(text(
                 format!(
                     "{} H.264   ·   {} Mbps   ·   MP4",
                     engine::encoder_name(),
-                    MODES[self.c.q].4 / 1000
+                    engine::bitrate(self.c.q, self.c.fps) / 1000
                 ),
                 12.,
                 DIM,
@@ -499,7 +513,15 @@ impl eframe::App for App {
         let before = self.c.clone();
         self.dashboard(ctx);
         if self.loaded && self.c != before {
-            self.apply();
+            if self.c.same_capture(&before) {
+                if before.keys != self.c.keys {
+                    self.registered = [false; 4];
+                    self.rebinding = true;
+                }
+                let _ = self.tx.send(Cmd::Bindings(self.c.keys, self.c.seconds));
+            } else {
+                self.apply();
+            }
         }
         if self.loaded
             && (self.c != before || !self.c.id.is_empty())

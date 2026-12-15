@@ -207,15 +207,16 @@ fn tool(ui: &mut Ui, r: Rect, key: &str, id: &str, hint: &str, on: bool) -> bool
         .on_hover_cursor(CursorIcon::PointingHand);
     let a = ui.ctx().animate_bool_with_time(res.id, res.hovered(), 0.14);
     let p = ui.painter();
-    if on || a > 0. {
+    let selected = ui
+        .ctx()
+        .animate_bool_with_time(res.id.with("selected"), on, 0.2);
+    if selected > 0. || a > 0. {
         p.rect_filled(
             r,
             10.,
-            if on {
-                Color32::from_rgb(46, 58, 39)
-            } else {
-                INPUT.gamma_multiply(a)
-            },
+            INPUT
+                .gamma_multiply(a)
+                .lerp_to_gamma(Color32::from_rgb(46, 58, 39), selected),
         );
     }
     icon(
@@ -229,7 +230,11 @@ fn tool(ui: &mut Ui, r: Rect, key: &str, id: &str, hint: &str, on: bool) -> bool
         } else {
             DIM
         },
-        if r.width() > 40. { 1.08 } else { 0.87 },
+        if r.width() > 40. {
+            1.04 + 0.09 * a + 0.05 * selected
+        } else {
+            0.87 + 0.05 * a
+        },
     );
     res.on_hover_text(hint).clicked()
 }
@@ -320,18 +325,18 @@ impl App {
                     self.design.section = section as u8;
                     self.design.entered = Instant::now();
                 }
-                let t = (self.design.entered.elapsed().as_secs_f32() / 0.20).min(1.);
+                let t = (self.design.entered.elapsed().as_secs_f32() / 0.29).min(1.);
                 if t < 1. {
                     ctx.request_repaint();
                 }
-                let area = body.translate(vec2(0., 9. * (1. - t).powi(3)));
+                let area = body.translate(vec2(14., 7.) * (1. - t).powi(3));
                 ui.scope_builder(
                     UiBuilder::new()
                         .max_rect(area)
                         .layout(Layout::top_down(Align::Min)),
                     |ui| {
                         ui.set_clip_rect(area);
-                        ui.set_opacity(0.45 + 0.55 * t);
+                        ui.set_opacity(1. - 0.75 * (1. - t).powi(2));
                         if self.settings_page {
                             self.preferences(ui)
                         } else {
@@ -348,7 +353,7 @@ impl App {
         p.rect_filled(r, 17., PANEL);
         p.rect_stroke(r, 17., Stroke::new(1_f32, LINE), StrokeKind::Inside);
         let center = pos2(r.left() + 45., y);
-        let ready = self.active && !self.waiting && self.picture && self.secs >= self.c.seconds;
+        let ready = self.active && !self.waiting && self.picture && self.secs >= self.c.capacity();
         let color = if self.bad {
             Color32::LIGHT_RED
         } else if ready {
@@ -361,7 +366,7 @@ impl App {
         p.circle_stroke(center, 23., Stroke::new(3_f32, INPUT));
         let fraction = ui.ctx().animate_value_with_time(
             ui.id().with("progress"),
-            self.secs as f32 / self.c.seconds as f32,
+            self.secs.min(self.c.capacity()) as f32 / self.c.capacity() as f32,
             0.24,
         );
         if fraction > 0. {
@@ -389,7 +394,26 @@ impl App {
             .saved
             .is_some_and(|s| s.elapsed() < Duration::from_secs(3));
         if saved {
-            ui.ctx().request_repaint_after(Duration::from_secs(3));
+            let age = self.design.saved.unwrap().elapsed().as_secs_f32();
+            let t = (age / 0.75).min(1.);
+            if t < 1. {
+                ui.ctx().request_repaint_after(Duration::from_millis(16));
+                let fade = (1. - t).powi(2);
+                p.circle_stroke(
+                    center,
+                    24. + 12. * (1. - fade),
+                    Stroke::new(2. * fade, GREEN.gamma_multiply(fade)),
+                );
+                p.rect_stroke(
+                    r,
+                    17.,
+                    Stroke::new(1.5_f32, GREEN.gamma_multiply(fade)),
+                    StrokeKind::Inside,
+                );
+            } else {
+                ui.ctx()
+                    .request_repaint_after(Duration::from_secs_f32((3. - age).max(0.01)));
+            }
         }
         let status = if self.bad {
             "Check capture"
@@ -415,14 +439,25 @@ impl App {
         let x = r.left() + 84.;
         p.circle_filled(pos2(x + 4., y - 11.), 3.8, color);
         p.text(
-            pos2(x + 16., y - 12.),
+            pos2(
+                x + 16.,
+                y - 12.
+                    + if saved {
+                        8. * (1.
+                            - (self.design.saved.unwrap().elapsed().as_secs_f32() / 0.32).min(1.))
+                        .powi(3)
+                    } else {
+                        0.
+                    },
+            ),
             Align2::LEFT_CENTER,
             status,
             bold(16.),
-            WHITE,
+            if saved { GREEN } else { WHITE },
         );
         let source = self.c.label.split("  ·").next().unwrap_or_default();
-        let (_, _, height, fps, _) = MODES[self.c.q];
+        let (_, height) = RESOLUTIONS[self.c.q];
+        let fps = self.c.fps;
         let detail = if self.bad || saved || !self.active || self.waiting {
             self.note.clone()
         } else {
@@ -456,7 +491,12 @@ impl App {
         let a = action.expand(hover * 1.5);
         p.rect_filled(a, 11., if ok { GREEN } else { INPUT });
         let col = if ok { BG } else { DIM };
-        let key = self.active && self.hotkey && !self.saving;
+        let index = LENGTHS
+            .iter()
+            .position(|&s| s == self.c.seconds)
+            .unwrap_or(0);
+        let shortcut = self.c.keys[index].label();
+        let key = self.active && self.registered[index] && !self.saving && shortcut.len() <= 8;
         let title = if self.saving {
             "Saving…"
         } else if self.active {
@@ -467,23 +507,47 @@ impl App {
             "Waiting for source"
         };
         p.text(
-            a.center() - vec2(if key { 19. } else { 0. }, 0.),
+            a.center()
+                - vec2(
+                    if key {
+                        if shortcut.len() > 3 {
+                            35.
+                        } else {
+                            20.
+                        }
+                    } else {
+                        0.
+                    },
+                    0.,
+                ),
             Align2::CENTER_CENTER,
             title,
             bold(15.),
             col,
         );
         if key {
-            let keybox = Rect::from_center_size(pos2(a.right() - 32., y), vec2(30., 23.));
+            let kw = if shortcut.len() > 3 { 66. } else { 34. };
+            let keybox = Rect::from_center_size(pos2(a.right() - 12. - kw / 2., y), vec2(kw, 23.));
             p.rect_stroke(
                 keybox,
                 5.,
                 Stroke::new(1_f32, col.gamma_multiply(0.6)),
                 StrokeKind::Inside,
             );
-            p.text(keybox.center(), Align2::CENTER_CENTER, "F8", bold(12.), col);
+            p.text(
+                keybox.center(),
+                Align2::CENTER_CENTER,
+                &shortcut,
+                bold(12.),
+                col,
+            );
         }
-        if ok && result.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+        if ok
+            && result
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text(format!("Save the last {} seconds", self.c.seconds))
+                .clicked()
+        {
             let _ = self.tx.send(Cmd::Save);
         }
     }
@@ -700,7 +764,7 @@ impl App {
             } else {
                 (
                     "Ready for your first clip",
-                    "Press F8 once the replay buffer is full.",
+                    "Use Save clip or a shortcut from Settings.",
                 )
             };
             p.text(
@@ -767,7 +831,13 @@ impl App {
                     let hover =
                         ui.ctx()
                             .animate_bool_with_time(action.id, action.contains_pointer(), 0.15);
-                    let rr = r.translate(vec2(0., -hover * 2.));
+                    let page_age = self.design.entered.elapsed().as_secs_f32();
+                    let delay = (i.min(8) as f32) * 0.024;
+                    let lift = (1. - ((page_age - delay) / 0.28).clamp(0., 1.)).powi(3);
+                    if lift > 0. {
+                        ui.ctx().request_repaint();
+                    }
+                    let rr = r.translate(vec2(0., 14. * lift - hover * 3.));
                     let p = ui.painter().clone();
                     let thumb = if compact {
                         box_at(rr.left() + 10., rr.top() + 9., 124., 70.)
@@ -777,14 +847,10 @@ impl App {
                     p.rect_filled(
                         rr,
                         13.,
-                        if action.contains_pointer() {
-                            Color32::from_rgb(32, 35, 41)
-                        } else {
-                            PANEL
-                        },
+                        PANEL.lerp_to_gamma(Color32::from_rgb(38, 41, 49), hover),
                     );
                     if let Some(tex) = &c.thumb {
-                        let delta = 0.018 * hover;
+                        let delta = 0.024 * hover;
                         Image::new((tex.id(), thumb.size()))
                             .corner_radius(10)
                             .uv(Rect::from_min_max(

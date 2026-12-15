@@ -26,7 +26,10 @@ Create an empty file named offline.flag in the preferences folder to skip startu
 update checks before opening the app. You can also disable them in Settings.
 
 Capture starts automatically on your main screen with PC audio, mic off.
-Choose your window or screen and devices in Settings. Press F8 to save.
+Choose resolution and frame rate separately in Settings.
+F8 saves 30 seconds on new profiles. Existing profiles keep their duration.
+Under Replay shortcuts, select a key for each extra length. For example,
+choose F9 in the 60 s row. Click a duration to set the Save button.
 Closing keeps capture active. Quit from the taskbar tray to stop.
 Record only with permission.
 

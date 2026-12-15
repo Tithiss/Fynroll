@@ -17,12 +17,12 @@ use windows::{
     core::PWSTR,
     Win32::{Foundation::*, Graphics::Gdi::*, System::Threading::*, UI::WindowsAndMessaging::*},
 };
-pub const MODES: [(&str, u32, u32, u32, u32); 4] = [
-    ("Light", 1280, 720, 30, 5000),
-    ("Balanced", 1920, 1080, 30, 9000),
-    ("Smooth", 1920, 1080, 60, 15000),
-    ("Ultra", 2560, 1440, 60, 25000),
-];
+pub const RESOLUTIONS: [(u32, u32); 3] = [(1280, 720), (1920, 1080), (2560, 1440)];
+pub const RATES: [u32; 4] = [24, 30, 60, 120];
+pub fn bitrate(q: usize, fps: u32) -> u32 {
+    let row = RATES.iter().position(|&n| n == fps).unwrap();
+    [[4, 5, 8, 14], [8, 9, 15, 26], [13, 15, 25, 42]][q][row] * 1000
+}
 static CPU: AtomicBool = AtomicBool::new(false);
 pub fn encoder_name() -> &'static str {
     if CPU.load(Relaxed) {
@@ -160,7 +160,10 @@ impl Ring {
         }
         self.tail.extend_from_slice(packet);
     }
-    fn snapshot(&self, min: i32) -> Vec<Arc<Vec<u8>>> {
+    fn oldest(&self) -> i32 {
+        self.parts.front().map_or(self.start, |p| p.0)
+    }
+    fn snapshot(&self, min: i32) -> (i32, Vec<Arc<Vec<u8>>>) {
         let mut v: Vec<_> = self
             .parts
             .iter()
@@ -168,7 +171,13 @@ impl Ring {
             .map(|p| p.1.clone())
             .collect();
         v.push(Arc::new(self.tail.clone()));
-        v
+        (
+            self.parts
+                .iter()
+                .find(|p| p.0 >= min)
+                .map_or(self.start, |p| p.0),
+            v,
+        )
     }
 }
 pub struct Session {
@@ -177,7 +186,7 @@ pub struct Session {
     child: Mutex<Child>,
     count: Arc<AtomicI32>,
     ring: Arc<Mutex<Ring>>,
-    limit: i32,
+    limit: Arc<AtomicI32>,
     exe: PathBuf,
     dir: PathBuf,
     done: Arc<AtomicBool>,
@@ -192,10 +201,12 @@ impl Session {
         pc: &str,
         mic: &str,
         q: usize,
+        fps: u32,
         seconds: u32,
         dir: &str,
     ) -> Result<Self> {
-        let (_, w, h, fps, rate) = MODES[q];
+        let (w, h) = RESOLUTIONS[q];
+        let rate = bitrate(q, fps);
         let monitor = kind == "monitor_capture";
         let (input, pid) = if cfg!(test) && kind == "pattern" {
             (format!("testsrc2=size={w}x{h}:rate={fps},realtime"), 0)
@@ -319,12 +330,13 @@ impl Session {
         let r = ring.clone();
         let count = Arc::new(AtomicI32::new(0));
         let n = count.clone();
-        let limit = (seconds * fps) as i32;
+        let limit = Arc::new(AtomicI32::new((seconds * fps) as i32));
+        let size = limit.clone();
         thread::spawn(move || {
             let mut pkt = [0; 188];
             let mut frames = 0;
             while output.read_exact(&mut pkt).is_ok() && pkt[0] == 0x47 {
-                r.lock().unwrap().read(&pkt, frames, limit);
+                r.lock().unwrap().read(&pkt, frames, size.load(Relaxed));
                 if pkt[1] & 0x5f == 0x41 && pkt[2] == 0 {
                     frames += 1;
                     n.store(frames, Relaxed);
@@ -354,13 +366,22 @@ impl Session {
     pub fn active(&self) -> bool {
         self.child.lock().unwrap().try_wait().ok() == Some(None) && !self.failed.load(Relaxed)
     }
-    pub fn save(&self) -> Result<()> {
-        ensure!(self.picture(), "No video yet");
-        let bytes = self
-            .ring
-            .lock()
-            .unwrap()
-            .snapshot(self.frames() - self.limit);
+    pub fn resize(&self, seconds: u32) {
+        self.limit.store((seconds * self.fps) as i32, Relaxed);
+    }
+    pub fn available(&self) -> u32 {
+        let oldest = self.ring.lock().unwrap().oldest();
+        (self.frames() - oldest).clamp(0, self.limit.load(Relaxed)) as u32 / self.fps
+    }
+    pub fn save(&self, seconds: u32) -> Result<u32> {
+        let (bytes, length) = {
+            let ring = self.ring.lock().unwrap();
+            let now = self.frames();
+            ensure!(now > ring.oldest(), "No video yet");
+            let (start, bytes) = ring.snapshot(now - (seconds * self.fps) as i32);
+            let length = (((now - start) as u32 + self.fps / 2) / self.fps).clamp(1, seconds);
+            (bytes, length)
+        };
         let out = self.dir.join("replay.mp4");
         let mut child = command(&self.exe)
             .args([
@@ -395,7 +416,7 @@ impl Session {
             }
             done.store(true, Relaxed);
         });
-        Ok(())
+        Ok(length)
     }
     pub fn saved(&self) -> bool {
         self.done.swap(false, Relaxed)
@@ -456,7 +477,17 @@ fn replay_media() -> Result<()> {
             .into_iter()
             .find(|x| x.pid == pid && x.label.ends_with("]: FynrollSynthetic123"))
             .context("Missing test window")?;
-        Session::start(&engine, "window_capture", &win.id, "app", "", 0, 3, &dir)?
+        Session::start(
+            &engine,
+            "window_capture",
+            &win.id,
+            "app",
+            "",
+            0,
+            30,
+            3,
+            &dir,
+        )?
     } else {
         Session::start(
             &engine,
@@ -465,11 +496,12 @@ fn replay_media() -> Result<()> {
             "",
             "",
             0,
-            if long { 30 } else { 3 },
+            if long { 60 } else { 30 },
+            if long { 60 } else { 3 },
             &dir,
         )?
     };
-    thread::sleep(Duration::from_secs(if long { 33 } else { 5 }));
+    thread::sleep(Duration::from_secs(if long { 63 } else { 5 }));
     println!(
         "{} frames {} parts {}",
         encoder_name(),
@@ -477,13 +509,39 @@ fn replay_media() -> Result<()> {
         s.ring.lock().unwrap().parts.len()
     );
     ensure!(s.frames() > 90, "missing frames");
-    s.save()?;
-    for _ in 0..100 {
-        if s.saved() {
-            ensure!(!s.failed.load(Relaxed), "save failed");
-            return Ok(());
+    for &seconds in if long { &[30, 60][..] } else { &[3][..] } {
+        let length = s.save(seconds)?;
+        ensure!(length == seconds, "wrong duration {length}");
+        for _ in 0..200 {
+            if s.saved() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
         }
-        thread::sleep(Duration::from_millis(100));
+        ensure!(!s.failed.load(Relaxed), "save failed");
+        std::fs::rename("replay.mp4", format!("replay-{seconds}.mp4"))?;
     }
-    anyhow::bail!("timeout")
+    Ok(())
+}
+
+#[test]
+fn shared_history_resize() {
+    let mut ring = Ring::default();
+    let packet = [0u8; 188];
+    for frame in (0..=180).step_by(15) {
+        ring.read(&packet, frame, 90);
+    }
+    assert_eq!(ring.oldest(), 90);
+    let shared = ring.snapshot(90).1;
+    for frame in (195..=240).step_by(15) {
+        ring.read(&packet, frame, 180);
+    }
+    assert_eq!(ring.oldest(), 90);
+    let (start, long) = ring.snapshot(60);
+    assert_eq!(start, 90);
+    assert!(Arc::ptr_eq(&shared[0], &long[0]));
+    assert_eq!(ring.snapshot(150).0, 150);
+    ring.read(&packet, 255, 90);
+    assert_eq!(ring.oldest(), 165);
+    assert_eq!(shared[0].len(), 188);
 }
