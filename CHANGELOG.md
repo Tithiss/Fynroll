@@ -1,5 +1,11 @@
 # Changes
 
+## 0.8.0 · 2026-12-15
+
+- **Settings → Capture → Program** can follow a recognized game while you play. Alt-Tab keeps the game selected. Close it to resume your manual source. Screen mode always stays on your display. Switching sources starts a fresh replay. Clips still save only on command.
+- **Library → Filter by game** groups clips by friendly name, including older RobloxPlayerBeta clips under Roblox. Existing files keep their names.
+- **Settings → Notifications** lets you preview three clip sounds, adjust the volume and choose a popup corner and duration. Use Audio for independent PC and microphone levels. Capture includes a cursor toggle.
+
 ## 0.7.0 · 2026-12-15
 
 - Choose 720p, 1080p or 1440p independently of 24, 30, 60 or 120 FPS.

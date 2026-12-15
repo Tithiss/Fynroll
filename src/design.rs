@@ -91,7 +91,7 @@ fn caption(p: &Painter, r: Rect, s: &str, size: f32, c: Color32, strong: bool) {
     let y = r.center().y - g.size().y * 0.5;
     p.galley(pos2(r.left(), y), g, c);
 }
-fn icon(p: &Painter, m: Pos2, id: &str, c: Color32, k: f32) {
+pub(super) fn icon(p: &Painter, m: Pos2, id: &str, c: Color32, k: f32) {
     let v = |x: f32, y: f32| m + vec2(x, y) * k;
     let stroke = Stroke::new(1.65 * k, c);
     let path = |a: &[(f32, f32)]| {
@@ -194,6 +194,46 @@ fn icon(p: &Painter, m: Pos2, id: &str, c: Color32, k: f32) {
             path(&[(0., 6.), (0., 9.)]);
             path(&[(-5., 9.), (5., 9.)]);
         }
+        "sound" => {
+            path(&[
+                (-10., -3.),
+                (-6., -3.),
+                (-1., -8.),
+                (-1., 8.),
+                (-6., 3.),
+                (-10., 3.),
+                (-10., -3.),
+            ]);
+            path(&[(3., -4.), (5., 0.), (3., 4.)]);
+            path(&[(7., -7.), (10., 0.), (7., 7.)]);
+        }
+        "keys" => {
+            outline(-11., -7., 22., 14.);
+            for x in [-7., -2., 3., 7.] {
+                path(&[(x, -3.), (x, -1.)]);
+            }
+            path(&[(-6., 3.), (6., 3.)]);
+        }
+        "bell" => {
+            path(&[
+                (-9., 5.),
+                (-6., 1.),
+                (-6., -4.),
+                (-4., -7.),
+                (0., -9.),
+                (4., -7.),
+                (6., -4.),
+                (6., 1.),
+                (9., 5.),
+                (-9., 5.),
+            ]);
+            path(&[(-2., 8.), (0., 9.), (2., 8.)]);
+        }
+        "update" => {
+            path(&[(0., -10.), (0., 3.), (-5., -2.)]);
+            path(&[(0., 3.), (5., -2.)]);
+            path(&[(-8., 3.), (-8., 8.), (8., 8.), (8., 3.)]);
+        }
         "close" => {
             path(&[(-5., -5.), (5., 5.)]);
             path(&[(-5., 5.), (5., -5.)]);
@@ -281,6 +321,9 @@ impl App {
                     let r = box_at(16., 99. + i as f32 * 56., 46., 46.);
                     if tool(ui, r, id, id, title, section == i) {
                         self.settings_page = i == 2;
+                        if i == 2 && self.available.is_some() {
+                            self.tab = 5;
+                        }
                         self.design.favorites = i == 1;
                         self.query.clear();
                     }
@@ -455,7 +498,13 @@ impl App {
             bold(16.),
             if saved { GREEN } else { WHITE },
         );
-        let source = self.c.label.split("  ·").next().unwrap_or_default();
+        let source = if self.c.screen {
+            self.c.label.split("  ·").next().unwrap_or_default()
+        } else {
+            self.focused
+                .as_deref()
+                .unwrap_or_else(|| self.c.label.split("  ·").next().unwrap_or_default())
+        };
         let (_, height) = RESOLUTIONS[self.c.q];
         let fps = self.c.fps;
         let detail = if self.bad || saved || !self.active || self.waiting {
@@ -477,6 +526,7 @@ impl App {
             .clicked()
         {
             self.settings_page = true;
+            self.tab = 0;
         }
         let action = box_at(r.right() - 182., y - 23., 162., 46.);
         let ok = self.active && !self.waiting && self.picture && self.secs > 0 && !self.saving;
@@ -643,12 +693,52 @@ impl App {
         {
             self.query.clear();
         }
+        let mut games = std::collections::BTreeMap::new();
+        for clip in &self.clips {
+            *games.entry(clip.game.clone()).or_insert(0usize) += 1;
+        }
+        if self.filter.as_ref().is_some_and(|s| !games.contains_key(s)) {
+            self.filter = None;
+        }
+        let fw = if w < 800. { 154. } else { 202. };
+        let fr = box_at(search.left() - fw - 10., search.top(), fw, 39.);
+        ui.scope_builder(
+            UiBuilder::new()
+                .max_rect(fr)
+                .layout(Layout::left_to_right(Align::Center)),
+            |ui| {
+                ui.spacing_mut().interact_size.y = 39.;
+                let current = self.filter.as_deref().unwrap_or("Filter by game");
+                ComboBox::from_id_salt("game-filter")
+                    .width(fw)
+                    .height(310.)
+                    .truncate()
+                    .selected_text(text(
+                        current,
+                        14.,
+                        if self.filter.is_some() { GREEN } else { WHITE },
+                    ))
+                    .show_ui(ui, |ui| {
+                        ui.set_min_width(196.);
+                        ui.selectable_value(&mut self.filter, None, "All games & apps");
+                        ui.separator();
+                        for (name, n) in games {
+                            ui.selectable_value(
+                                &mut self.filter,
+                                Some(name.clone()),
+                                format!("{name}    ·    {n}"),
+                            );
+                        }
+                    });
+            },
+        );
         let q = self.query.to_lowercase();
         let mut items: Vec<_> = self
             .clips
             .iter_mut()
             .filter(|c| {
-                (!self.design.favorites || self.design.stars.contains(&clip_key(c)))
+                self.filter.as_ref().is_none_or(|s| *s == c.game)
+                    && (!self.design.favorites || self.design.stars.contains(&clip_key(c)))
                     && (q.is_empty()
                         || c.title.to_lowercase().contains(&q)
                         || c.detail.to_lowercase().contains(&q))
@@ -754,7 +844,12 @@ impl App {
                 GREEN,
                 1.56,
             );
-            let (h, d) = if !q.is_empty() {
+            let (h, d) = if self.filter.is_some() {
+                (
+                    "No matching clips",
+                    "Choose All games & apps or change your search.",
+                )
+            } else if !q.is_empty() {
                 ("No matching clips", "Try another title or program.")
             } else if self.design.favorites {
                 (
@@ -799,6 +894,7 @@ impl App {
                 compact,
                 self.design.favorites,
                 &q,
+                &self.filter,
                 self.design.sort,
             ))
             .auto_shrink([false, false])

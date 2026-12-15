@@ -1,8 +1,5 @@
 use std::{
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        OnceLock,
-    },
+    sync::atomic::{AtomicU64, Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -19,10 +16,39 @@ extern "system" {
 static TEST_HWND: AtomicU64 = AtomicU64::new(0);
 #[cfg(test)]
 static PLAYED: AtomicU64 = AtomicU64::new(0);
-static SOUND: OnceLock<Vec<u8>> = OnceLock::new();
+#[derive(Copy, Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Feedback {
+    pub enabled: bool,
+    pub volume: u8,
+    pub tone: usize,
+    pub banner: bool,
+    pub corner: usize,
+    pub duration: usize,
+}
+impl Default for Feedback {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            volume: 70,
+            tone: 0,
+            banner: true,
+            corner: 0,
+            duration: 1,
+        }
+    }
+}
+impl Feedback {
+    pub fn normalize(&mut self) {
+        self.volume = self.volume.min(100);
+        self.tone = self.tone.min(2);
+        self.corner = self.corner.min(3);
+        self.duration = self.duration.min(2);
+    }
+}
 static SERIAL: AtomicU64 = AtomicU64::new(0);
 
-fn chime() -> Vec<u8> {
+fn chime(opts: Feedback) -> Vec<u8> {
     let rate = 44100u32;
     let n = rate * 37 / 100;
     let mut data = b"RIFF".to_vec();
@@ -41,8 +67,12 @@ fn chime() -> Vec<u8> {
             let u = (t - start).max(0.0);
             (u * hz * std::f32::consts::TAU).sin() * (u * 220.).min(1.) * (-15. * u).exp()
         };
-        let v = (note(0., 659.25) + note(0.092, 987.77)) * (50. * (0.37 - t)).min(1.);
-        data.extend(((v * 4900.) as i16).to_le_bytes());
+        let v = match opts.tone {
+            1 => note(0., 523.25) + 0.4 * note(0.05, 784.),
+            2 => note(0., 1174.66) * (-12. * t).exp(),
+            _ => note(0., 659.25) + note(0.092, 987.77),
+        } * (50. * (0.37 - t)).min(1.);
+        data.extend(((v * 70. * opts.volume as f32) as i16).to_le_bytes());
     }
     data
 }
@@ -72,29 +102,47 @@ fn monitor(label: &str, screen: bool) -> RECT {
         info.rcWork
     }
 }
-pub fn show(seconds: u32, label: &str, screen: bool) {
+fn play(opts: Feedback) {
+    if !opts.enabled || opts.volume == 0 {
+        return;
+    }
+    thread::spawn(move || {
+        let sound = chime(opts);
+        // Synchronous playback on a dedicated thread keeps each sample buffer alive.
+        let _result = unsafe { PlaySoundW(sound.as_ptr(), 0, 6) };
+        #[cfg(test)]
+        PLAYED.store(_result as u64, Ordering::SeqCst);
+    });
+}
+pub fn show(seconds: u32, label: &str, screen: bool, opts: Feedback) {
+    play(opts);
+    if !opts.banner {
+        return;
+    }
     let rect = monitor(label, screen);
     let serial = SERIAL.fetch_add(1, Ordering::Relaxed) + 1;
-    let _ = thread::Builder::new()
-        .name("Clip confirmation".into())
-        .spawn(move || unsafe {
-            let sound = SOUND.get_or_init(chime);
-            // SND_MEMORY | SND_ASYNC | SND_NODEFAULT. Keep the samples alive for playback.
-            let _result = PlaySoundW(sound.as_ptr(), 0, 7);
-            #[cfg(test)]
-            PLAYED.store(_result as u64, Ordering::SeqCst);
-            let _ = popup(seconds, rect, serial);
-        });
+    thread::spawn(move || unsafe {
+        let _ = popup(seconds, rect, serial, opts);
+    });
 }
-unsafe fn popup(seconds: u32, r: RECT, serial: u64) -> windows::core::Result<()> {
+unsafe fn popup(seconds: u32, r: RECT, serial: u64, opts: Feedback) -> windows::core::Result<()> {
+    let duration = [1600u128, 2800, 5000][opts.duration];
     let (width, height) = (300, 80);
     let hwnd = CreateWindowExW(
         WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
         w!("STATIC"),
         None,
         WS_POPUP | WINDOW_STYLE(14),
-        r.right - width - 22,
-        r.top + 22,
+        if opts.corner % 2 == 0 {
+            r.right - width - 22
+        } else {
+            r.left + 22
+        },
+        if opts.corner < 2 {
+            r.top + 22
+        } else {
+            r.bottom - height - 22
+        },
         width,
         height,
         None,
@@ -182,7 +230,11 @@ unsafe fn popup(seconds: u32, r: RECT, serial: u64) -> windows::core::Result<()>
             let u = ease(70);
             let tint = |from: f32, to: f32| (from * u + to * (1. - u)) as u32;
             line(
-                &format!("Clipped {seconds} seconds"),
+                &if seconds == 0 {
+                    "Preview notification".into()
+                } else {
+                    format!("Clipped {seconds} seconds")
+                },
                 69,
                 34 + (12. * u) as i32,
                 22,
@@ -200,7 +252,8 @@ unsafe fn popup(seconds: u32, r: RECT, serial: u64) -> windows::core::Result<()>
     #[cfg(test)]
     TEST_HWND.store(hwnd.0 as u64, Ordering::SeqCst);
     let start = Instant::now();
-    while start.elapsed() < Duration::from_millis(2800) && serial == SERIAL.load(Ordering::Relaxed)
+    while start.elapsed() < Duration::from_millis(duration as u64)
+        && serial == SERIAL.load(Ordering::Relaxed)
     {
         let mut msg = MSG::default();
         while PeekMessageW(&mut msg, hwnd, 0, 0, PM_REMOVE).as_bool() {
@@ -217,15 +270,15 @@ unsafe fn popup(seconds: u32, r: RECT, serial: u64) -> windows::core::Result<()>
             );
             animating = t < 310;
         }
-        if t > 2550 {
+        if t > duration - 250 {
             let _ = SetLayeredWindowAttributes(
                 hwnd,
                 COLORREF(0),
-                2800u128.saturating_sub(t) as u8,
+                duration.saturating_sub(t) as u8,
                 LWA_ALPHA,
             );
         }
-        thread::sleep(Duration::from_millis(if !animating && t < 2500 {
+        thread::sleep(Duration::from_millis(if !animating && t < duration - 300 {
             60
         } else {
             16
@@ -245,7 +298,19 @@ mod tests {
     use super::*;
     #[test]
     fn sound_data() {
-        let sound = chime();
+        let sound = chime(Feedback::default());
+        let silent = chime(Feedback {
+            volume: 0,
+            ..Default::default()
+        });
+        assert!(silent[44..].iter().all(|v| *v == 0));
+        assert_ne!(
+            sound,
+            chime(Feedback {
+                tone: 1,
+                ..Default::default()
+            })
+        );
         assert_eq!(&sound[..4], b"RIFF");
         assert_eq!(sound.len(), 44 + 2 * 44100 * 37 / 100);
         assert!(sound[44..].iter().any(|b| *b != 0));
@@ -254,7 +319,7 @@ mod tests {
     #[ignore]
     fn preview() {
         let hwnd = unsafe { GetForegroundWindow() };
-        show(60, "", false);
+        show(60, "", false, Feedback::default());
         thread::sleep(Duration::from_millis(500));
         assert_eq!(unsafe { GetForegroundWindow() }, hwnd);
         let win = HWND(TEST_HWND.load(Ordering::SeqCst) as _);

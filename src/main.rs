@@ -2,6 +2,7 @@
 mod design;
 use design::*;
 mod engine;
+mod games;
 mod install;
 mod library;
 mod notify;
@@ -85,6 +86,10 @@ fn main() -> eframe::Result {
 struct App {
     design: Design,
     settings_page: bool,
+    tab: usize,
+    tab_at: std::time::Instant,
+    focused: Option<String>,
+    filter: Option<String>,
     available: Option<updates::Update>,
     ready: Option<updates::Ready>,
     update_job: Option<Receiver<anyhow::Result<preferences::ResultKind>>>,
@@ -105,6 +110,7 @@ struct App {
     devices: Devices,
     c: Config,
     loaded: bool,
+    edited_during_startup: bool,
     active: bool,
     waiting: bool,
     saving: bool,
@@ -264,6 +270,10 @@ impl App {
             tray,
             design: Design::new(),
             settings_page: false,
+            tab: 0,
+            tab_at: std::time::Instant::now(),
+            focused: None,
+            filter: None,
             available: None,
             ready: None,
             update_job: None,
@@ -283,6 +293,7 @@ impl App {
             devices: Devices::default(),
             c,
             loaded: false,
+            edited_during_startup: false,
             active: false,
             waiting: true,
             saving: false,
@@ -327,7 +338,9 @@ impl App {
             None
         };
         self.waiting = true;
-        self.note = if next.is_none() {
+        self.note = if next.is_none() && self.c.follows() {
+            "Waiting for a game or a selected program."
+        } else if next.is_none() {
             "Choose an available source and audio devices."
         } else if self.saving {
             "Finishing clip before changing settings…"
@@ -337,11 +350,16 @@ impl App {
             "Starting replay buffer…"
         }
         .into();
-        let _ = self.tx.send(Cmd::Apply(self.revision, next));
+        let _ = self.tx.send(Cmd::Apply(self.revision, self.c.clone()));
     }
     fn events(&mut self, ctx: &Context) {
         while let Ok(ev) = self.rx.try_recv() {
             match ev {
+                Event::Focus(id, game) => {
+                    if id == self.revision {
+                        self.focused = game;
+                    }
+                }
                 Event::Devices(d) => {
                     self.devices = d;
                     if !self.loaded {
@@ -424,7 +442,7 @@ impl App {
     fn controls(&mut self, ui: &mut Ui) {
         let w = ui.available_width();
         ui.horizontal(|ui| {
-            ui.label(text("Recording", 20., WHITE).font(bold(20.)));
+            ui.label(text("Capture source", 20., WHITE).font(bold(20.)));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui
                     .add_enabled(
@@ -471,21 +489,85 @@ impl App {
             if let Some(source) = list.iter().find(|x| x.1 == self.c.id) {
                 self.c.label = source.0.clone();
             }
-            label(ui, "PC AUDIO");
-            let mut out = self.devices.outputs.clone();
-            if !self.c.screen {
-                out.insert(0, ("Selected program only".into(), "app".into()));
+            self.game_controls(ui);
+            ui.checkbox(&mut self.c.options.cursor, "Include mouse cursor");
+        });
+    }
+    fn audio_controls(&mut self, ui: &mut Ui) {
+        ui.label(text("Recording audio", 20., WHITE).font(bold(20.)));
+        label(ui, "PC AUDIO");
+        let mut out = self.devices.outputs.clone();
+        if !self.c.screen {
+            out.insert(0, ("Selected program only".into(), "app".into()));
+        }
+        select(ui, "out", &out, &mut self.c.pc, "Device unavailable");
+        ui.add_enabled_ui(!self.c.pc.is_empty(), |ui| {
+            preferences::level(ui, "PC level", &mut self.c.options.levels[0])
+        });
+        label(ui, "MICROPHONE");
+        select(
+            ui,
+            "mic",
+            &self.devices.inputs,
+            &mut self.c.mic,
+            "Device unavailable",
+        );
+        ui.add_enabled_ui(!self.c.mic.is_empty(), |ui| {
+            preferences::level(ui, "Mic level", &mut self.c.options.levels[1])
+        });
+        ui.add_space(6.);
+        ui.label(text(
+            "Desktop audio can include calls and music. Choose Program mode to isolate a game.",
+            13.,
+            DIM,
+        ));
+    }
+    fn game_controls(&mut self, ui: &mut Ui) {
+        if self.c.screen {
+            ui.label(text(
+                "Screen capture stays on the selected display when a game opens.",
+                13.,
+                DIM,
+            ));
+            return;
+        }
+        ui.add_space(8.);
+        ui.checkbox(&mut self.c.options.auto_game, "Follow foreground games");
+        if !self.c.follows() {
+            return;
+        }
+        if let Some(game) = &self.focused {
+            ui.label(text(
+                format!("Following {game}   ·   Alt-Tab keeps the game selected."),
+                13.,
+                GREEN,
+            ));
+        } else {
+            ui.label(text(
+                "Switches to a recognized game when you play. Alt-Tab keeps the game selected.",
+                13.,
+                DIM,
+            ));
+        }
+        let exe = games::exe(&self.c.id);
+        if !exe.is_empty() && games::known(exe).is_none() {
+            let extra = &mut self.c.options.extra_games;
+            let mut marked = extra.iter().any(|s| s.eq_ignore_ascii_case(exe));
+            if ui
+                .checkbox(&mut marked, format!("Also recognize {exe} as a game"))
+                .changed()
+            {
+                extra.retain(|s| !s.eq_ignore_ascii_case(exe));
+                if marked {
+                    extra.push(exe.to_owned());
+                }
             }
-            select(ui, "out", &out, &mut self.c.pc, "Device unavailable");
-            label(ui, "MICROPHONE");
-            select(
-                ui,
-                "mic",
-                &self.devices.inputs,
-                &mut self.c.mic,
-                "Device unavailable",
-            );
-            label(ui, "VIDEO QUALITY");
+        }
+    }
+    fn video_controls(&mut self, ui: &mut Ui) {
+        ui.scope(|ui| {
+            ui.label(text("Video quality", 20., WHITE).font(bold(20.)));
+            label(ui, "RESOLUTION");
             self.c.q = segments(ui, "quality", &["720p", "1080p", "1440p"], self.c.q);
             label(ui, "FRAME RATE   /   FPS");
             let i = RATES.iter().position(|&n| n == self.c.fps).unwrap_or(1);
@@ -512,26 +594,38 @@ impl eframe::App for App {
         }
         let before = self.c.clone();
         self.dashboard(ctx);
-        if self.loaded && self.c != before {
+        if !self.loaded && self.c != before {
+            self.edited_during_startup = true;
+        }
+        let queued = self.loaded && std::mem::take(&mut self.edited_during_startup);
+        if queued {
+            self.apply();
+        } else if self.loaded && self.c != before {
             if self.c.same_capture(&before) {
                 if before.keys != self.c.keys {
                     self.registered = [false; 4];
                     self.rebinding = true;
                 }
-                let _ = self.tx.send(Cmd::Bindings(self.c.keys, self.c.seconds));
+                let _ = self.tx.send(Cmd::Live(
+                    self.c.keys,
+                    self.c.seconds,
+                    self.c.options.feedback,
+                    self.c.options.levels,
+                ));
             } else {
                 self.apply();
             }
         }
         if self.loaded
-            && (self.c != before || !self.c.id.is_empty())
+            && (queued || self.c != before || !self.c.id.is_empty())
             && self.stored.as_ref() != Some(&self.c)
         {
             if settings::store(&self.c).is_err() {
                 self.bad = true;
                 self.note = "Unable to save settings.json.".into();
+            } else {
+                self.stored = Some(self.c.clone());
             }
-            self.stored = Some(self.c.clone());
         }
     }
 }

@@ -26,7 +26,11 @@ Create an empty file named offline.flag in the preferences folder to skip startu
 update checks before opening the app. You can also disable them in Settings.
 
 Capture starts automatically on your main screen with PC audio, mic off.
-Choose resolution and frame rate separately in Settings.
+Choose resolution and frame rate separately in Settings > Capture.
+Program mode can follow games. Disable Follow foreground games to lock
+one program. Screen mode stays on the selected monitor. A source change
+starts a fresh replay. Use Filter by game in the library to browse clips.
+Adjust recording levels in Audio and preview clip sounds in Notifications.
 F8 saves 30 seconds on new profiles. Existing profiles keep their duration.
 Under Replay shortcuts, select a key for each extra length. For example,
 choose F9 in the 60 s row. Click a duration to set the Save button.
@@ -39,7 +43,7 @@ Use a fresh install and copy your recordings to the new clips folder. Select you
 if desired. The old capture identifiers differ. Do not copy old DLLs or Setup.
 
 Future updates
-Settings > Check for updates > Download update > Install and restart.
+Settings > Updates > Check for updates > Download update > Install and restart.
 The app checks GitHub's SHA-256 digest and embedded version. It replaces
 Fynroll.exe and keeps Fynroll.exe.previous. Clips and settings stay here.
 Restarting clears unsaved replay history. Download the matching release ZIP

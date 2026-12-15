@@ -2,7 +2,7 @@
 
 Fynroll starts a rolling replay when opened, including optional background launch. First launch selects your main display and default playback device. The microphone defaults to off. A selected microphone stays selected across launches. Closing the window leaves capture running. Quit from the tray to stop.
 
-The app enumerates monitors, window titles, processes and audio devices. It can use the foreground program to name a screen clip. Desktop audio may include calls, notifications and music. Check the actual recording before sharing.
+The app enumerates monitors, window titles, processes and audio devices. It can use the foreground program to name a screen clip. Program mode defaults to following recognized foreground games, including while minimized to the tray. Detection checks local process paths, product information and game files. Custom game executable names are stored in preferences. When following is enabled, capture can switch to a different window and its app audio. Disable Follow foreground games in Capture to keep a fixed program. Screen mode never changes displays for a game. Desktop audio may include calls, notifications and music. Check the actual recording before sharing.
 
 The installer places the application in the current user's local Programs folder. It can copy clips and preferences from a portable folder you select. Original files stay in place. Installed copies store clips under Videos/Fynroll and settings in %LOCALAPPDATA%/Fynroll. Windows uninstall keeps those files. Portable copies store them beside the application. Check whether Windows redirects Videos to a synced location.
 

@@ -1,6 +1,7 @@
 use crate::{
     engine::*,
-    library,
+    games, library,
+    notify::Feedback,
     shortcuts::{self, Keys, Registered},
 };
 use eframe::egui;
@@ -10,10 +11,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use windows::{
-    core::PWSTR,
-    Win32::{Foundation::*, Graphics::Gdi::*, System::Threading::*, UI::WindowsAndMessaging::*},
-};
+use windows::Win32::{Graphics::Gdi::*, UI::WindowsAndMessaging::*};
 pub type Choices = Vec<(String, String)>;
 #[derive(Default)]
 pub struct Devices {
@@ -66,6 +64,43 @@ pub struct Config {
     #[serde(default)]
     pub keys: Keys,
     pub seconds: u32,
+    #[serde(default)]
+    pub options: Options,
+}
+#[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Options {
+    pub auto_game: bool,
+    pub cursor: bool,
+    pub extra_games: Vec<String>,
+    pub feedback: Feedback,
+    pub levels: [u8; 2],
+}
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            auto_game: true,
+            cursor: true,
+            extra_games: vec![],
+            feedback: Feedback::default(),
+            levels: [100, 100],
+        }
+    }
+}
+impl Config {
+    pub fn follows(&self) -> bool {
+        !self.screen && self.options.auto_game
+    }
+    fn target(&self, follow: &games::Follow) -> Option<Self> {
+        let mut c = self.clone();
+        if self.follows() {
+            if let Some(g) = &follow.active {
+                c.id = g.id.clone();
+                c.label = g.name.clone();
+            }
+        }
+        (!c.id.is_empty()).then_some(c)
+    }
 }
 impl Config {
     pub fn capacity(&self) -> u32 {
@@ -78,17 +113,21 @@ impl Config {
             && self.mic == other.mic
             && self.q == other.q
             && self.fps == other.fps
+            && self.options.cursor == other.options.cursor
+            && self.follows() == other.follows()
+            && self.options.extra_games == other.options.extra_games
     }
 }
 pub enum Cmd {
-    Bindings(Keys, u32),
+    Live(Keys, u32, Feedback, [u8; 2]),
     Refresh,
-    Apply(u64, Option<Config>),
+    Apply(u64, Config),
     Save,
     Exit,
 }
 pub enum Event {
     Devices(Devices),
+    Focus(u64, Option<String>),
     Started(u64, [bool; 4]),
     Status(u32, bool),
     Saving,
@@ -105,7 +144,10 @@ fn foreground(label: &str) -> Option<String> {
             ..Default::default()
         };
         if !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL), &mut info).as_bool()
-            || !label.contains(&format!("@ {},{}", info.rcMonitor.left, info.rcMonitor.top))
+            || label
+                .rsplit_once("@ ")
+                .and_then(|(_, s)| s.split_whitespace().next())
+                != Some(format!("{},{}", info.rcMonitor.left, info.rcMonitor.top).as_str())
         {
             return None;
         }
@@ -114,46 +156,20 @@ fn foreground(label: &str) -> Option<String> {
         if pid == std::process::id() {
             return None;
         }
-        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let path = process_path(pid)?;
         let mut buf = [0u16; 1024];
-        let mut len = 1024;
-        let ok = QueryFullProcessImageNameW(
-            handle,
-            PROCESS_NAME_WIN32,
-            PWSTR(buf.as_mut_ptr()),
-            &mut len,
-        );
-        let _ = CloseHandle(handle);
-        ok.ok()?;
-        Some(
-            String::from_utf16_lossy(&buf[..len as usize])
-                .rsplit('\\')
-                .next()?
-                .to_owned(),
-        )
+        let n = GetWindowTextW(hwnd, &mut buf).max(0) as usize;
+        Some(games::describe(&path, &String::from_utf16_lossy(&buf[..n])).0)
     }
 }
 fn identity(c: &Config) -> (String, String) {
     let program = if c.screen {
         foreground(&c.label).unwrap_or_else(|| c.label.split("  ·").next().unwrap().into())
     } else {
-        c.label
-            .trim_start_matches('[')
-            .split("]: ")
-            .next()
-            .unwrap()
-            .to_string()
+        c.label.split("  ·  ").next().unwrap_or(&c.label).to_owned()
     };
-    let stem = program.strip_suffix(".exe").unwrap_or(&program);
-    let title = if !c.screen {
-        c.label
-            .split_once("]: ")
-            .map(|x| x.1)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(stem)
-    } else {
-        stem
-    };
+    let program = program.replace(['\n', '\r'], " ");
+    let title = crate::library::clean(&program);
     let (_, h) = RESOLUTIONS[c.q];
     let f = c.fps;
     let src = if c.screen {
@@ -161,10 +177,7 @@ fn identity(c: &Config) -> (String, String) {
     } else {
         String::new()
     };
-    (
-        title.to_string(),
-        format!("{program}{src}  /  {h}p {f} fps"),
-    )
+    (title, format!("{program}{src}  /  {h}p {f} fps"))
 }
 pub fn spawn(
     ctx: egui::Context,
@@ -214,7 +227,11 @@ pub fn spawn(
         let mut last = None;
         let mut quitting = false;
         let mut revision = 1;
-        let mut change = Some((Instant::now(), (!initial.id.is_empty()).then_some(initial)));
+        let mut manual = initial;
+        crate::sound::set_levels(manual.options.levels);
+        let mut follow = games::Follow::default();
+        let mut next_scan = Instant::now();
+        let mut change = Some((Instant::now(), manual.target(&follow)));
         let stage = dir.join(format!(".buffer-{}", std::process::id()));
         loop {
             let wait = if session.is_some() {
@@ -226,7 +243,11 @@ pub fn spawn(
             } else {
                 3000
             };
-            let cmd = match rx.recv_timeout(Duration::from_millis(wait)) {
+            let cmd = match rx.recv_timeout(Duration::from_millis(if manual.follows() {
+                wait.min(600)
+            } else {
+                wait
+            })) {
                 Ok(cmd) => Some(cmd),
                 Err(RecvTimeoutError::Disconnected) => Some(Cmd::Exit),
                 _ => None,
@@ -242,11 +263,30 @@ pub fn spawn(
                 }
                 Some(Cmd::Apply(id, next)) => {
                     revision = id;
+                    if next.id != manual.id
+                        || !next.follows()
+                        || next.options.extra_games != manual.options.extra_games
+                    {
+                        follow = games::Follow::default();
+                        next_scan = Instant::now();
+                    }
+                    manual = next;
+                    crate::sound::set_levels(manual.options.levels);
+                    emit(Event::Focus(
+                        revision,
+                        follow.active.as_ref().map(|g| g.name.clone()),
+                    ));
+                    let next = manual.target(&follow);
                     let delay = if id == 1 || next.is_none() { 0 } else { 320 };
                     change = Some((Instant::now() + Duration::from_millis(delay), next));
                 }
                 Some(Cmd::Save) => save = Some(config.seconds),
-                Some(Cmd::Bindings(keys, seconds)) => {
+                Some(Cmd::Live(keys, seconds, feedback, levels)) => {
+                    manual.options.levels = levels;
+                    crate::sound::set_levels(levels);
+                    manual.keys = keys;
+                    manual.seconds = seconds;
+                    manual.options.feedback = feedback;
                     if let Some((_, Some(c))) = &mut change {
                         c.keys = keys;
                         c.seconds = seconds;
@@ -269,6 +309,25 @@ pub fn spawn(
                 }
                 None => {}
             }
+            if !quitting && manual.follows() && Instant::now() >= next_scan {
+                next_scan = Instant::now() + Duration::from_millis(650);
+                let alive = follow.active.as_ref().is_some_and(|g| g.alive());
+                let front = games::foreground(&manual.options.extra_games);
+                if follow.update(front, alive) {
+                    let next = manual.target(&follow);
+                    emit(Event::Focus(
+                        revision,
+                        follow.active.as_ref().map(|g| g.name.clone()),
+                    ));
+                    let matches = match (&follow.active, &session) {
+                        (Some(g), Some(s)) => s.source == (g.handle, g.pid),
+                        _ => false,
+                    };
+                    if change.is_some() || !matches {
+                        change = Some((Instant::now(), next));
+                    }
+                }
+            }
             // Finish the old file before replacing the output. Only the newest request is applied.
             if !quitting
                 && pending.is_none()
@@ -287,7 +346,12 @@ pub fn spawn(
                         "window_capture"
                     };
                     let devices = Devices::scan(&engine);
-                    if !crate::settings::ready(&mut c, &devices) {
+                    let missing = if follow.active.is_some() {
+                        !crate::settings::audio_ready(&c, &devices)
+                    } else {
+                        !crate::settings::ready(&mut c, &devices)
+                    };
+                    if missing {
                         emit(Event::Stopped(revision));
                         emit(Event::Error(
                             "Waiting for your source or audio device. Retrying automatically."
@@ -308,7 +372,7 @@ pub fn spawn(
                         } else {
                             &devices.windows
                         };
-                        if !c.screen {
+                        if !c.screen && follow.active.is_none() {
                             anyhow::ensure!(
                                 sources.iter().filter(|x| x.1 == c.id).count() == 1,
                                 "Multiple windows have this title. Choose a screen instead."
@@ -324,6 +388,8 @@ pub fn spawn(
                             c.fps,
                             c.capacity(),
                             &stage.to_string_lossy(),
+                            c.options.cursor,
+                            follow.active.as_ref(),
                         )
                     };
                     match start() {
@@ -384,7 +450,16 @@ pub fn spawn(
                     let (_, name, detail, length) = pending.take().unwrap();
                     match library::finish(&dir, &stage, &name, &detail) {
                         Ok(n) => {
-                            crate::notify::show(length, &config.label, config.screen);
+                            crate::notify::show(
+                                length,
+                                if config.screen {
+                                    &config.label
+                                } else {
+                                    &config.id
+                                },
+                                config.screen,
+                                manual.options.feedback,
+                            );
                             emit(Event::Saved(n))
                         }
                         Err(e) => emit(Event::Error(e.to_string())),
@@ -445,4 +520,32 @@ pub fn spawn(
         drop(engine);
     });
     (tx, events, handle)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn screen_is_pinned_and_program_resumes() {
+        let mut c = crate::settings::first(&Devices::default());
+        c.id = "display".into();
+        c.label = "Screen 1".into();
+        let mut f = games::Follow::default();
+        f.active = Some(games::Game {
+            handle: 4,
+            pid: 1,
+            id: "[RobloxPlayerBeta.exe]: Roblox".into(),
+            name: "Roblox".into(),
+        });
+        assert!(!c.follows());
+        assert_eq!(c.target(&f).unwrap(), c);
+        c.screen = false;
+        c.id = "manual".into();
+        c.label = "Manual".into();
+        let selected = c.target(&f).unwrap();
+        assert_eq!(identity(&selected).0, "Roblox");
+        assert_eq!(c.target(&games::Follow::default()).unwrap().id, "manual");
+        c.options.auto_game = false;
+        assert_eq!(c.target(&f).unwrap().id, "manual");
+    }
 }

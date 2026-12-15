@@ -1,4 +1,5 @@
 use anyhow::{ensure, Result};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::{
     collections::VecDeque,
     io::Write,
@@ -8,6 +9,10 @@ use std::{
     time::{Duration, Instant},
 };
 use wasapi::*;
+static LEVELS: AtomicU16 = AtomicU16::new(u16::from_le_bytes([100, 100]));
+pub fn set_levels(levels: [u8; 2]) {
+    LEVELS.store(u16::from_le_bytes(levels), Ordering::Relaxed)
+}
 pub fn devices(input: bool) -> Vec<(String, String)> {
     let Ok(en) = DeviceEnumerator::new() else {
         return vec![];
@@ -66,7 +71,7 @@ impl Stream {
             samples: VecDeque::with_capacity(48000),
         })
     }
-    fn mix(&mut self, out: &mut [f32]) -> Result<()> {
+    fn mix(&mut self, out: &mut [f32], gain: f32) -> Result<()> {
         while self.capture.get_next_packet_size()?.unwrap_or(0) > 0 {
             self.capture.read_from_device_to_deque(&mut self.samples)?;
         }
@@ -77,7 +82,7 @@ impl Stream {
             .iter_mut()
             .zip(self.samples.make_contiguous().chunks_exact(4))
         {
-            *v += f32::from_le_bytes(b.try_into().unwrap());
+            *v += f32::from_le_bytes(b.try_into().unwrap()) * gain;
         }
         self.samples.drain(..4 * n);
         Ok(())
@@ -94,7 +99,7 @@ pub fn feed(
     let mut streams = Vec::new();
     for (id, input) in [(&pc, false), (&mic, true)] {
         if !id.is_empty() {
-            streams.push(Stream::open(id, input, pid)?);
+            streams.push((Stream::open(id, input, pid)?, usize::from(input)));
         }
     }
     let _ = ready.send(Ok(()));
@@ -103,8 +108,9 @@ pub fn feed(
     loop {
         next += Duration::from_millis(10);
         let mut mixed = [0f32; 960];
-        for stream in &mut streams {
-            stream.mix(&mut mixed)?;
+        let levels = LEVELS.load(Ordering::Relaxed).to_le_bytes();
+        for (stream, channel) in &mut streams {
+            stream.mix(&mut mixed, levels[*channel] as f32 / 100.)?;
         }
         for (s, b) in mixed.iter().zip(data.chunks_exact_mut(4)) {
             b.copy_from_slice(&s.clamp(-1., 1.).to_le_bytes());

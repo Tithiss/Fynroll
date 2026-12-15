@@ -16,9 +16,19 @@ Press **F8** to save the last 30 seconds by default. Assign more shortcuts for l
 4. Press **F8**. A sound and notification confirm a save. Only elapsed footage is available while warming up. Open the library to play your clips.
 5. Closing the window keeps recording. Choose **Quit** in the system tray to stop. Launch at sign-in is optional.
 
+## Game detection and clip filters
+
+In **Settings → Capture**, Screen stays on the display you select. Program has **Follow foreground games** on by default. Choose a fallback window. A recognized game takes over when you play, stays selected across Alt-Tab, and releases capture when its window closes. Changing sources clears unsaved history. Save clips with a shortcut or **Save clip**.
+
+Detection uses local executable names, game folders and engine files. If a game is missed, select its window and tick **Also recognize**. Disable following to stay on one window. For isolated app audio, use **Audio → Selected program only**.
+
+Use **Filter by game** in the library alongside search or favorites. Older clips with recognizable labels such as RobloxPlayerBeta appear under Roblox. Files on disk keep their original names.
+
+Use **Notifications** to preview a sound and popup, change the volume, or turn either off. Recording levels are independent and live under **Audio**.
+
 ## Replay shortcuts and quality
 
-Under **Settings → Replay shortcuts**, assign a different key to each duration. Fresh installs have **F8 → 30 s**. The 60, 90 and 120 second rows start empty. Pick **F9** in the 60 second row to keep both available. Click a duration to choose what **Save clip** saves. Use **Clear** to release a key, or **Reset** to restore the defaults.
+Under **Settings → Shortcuts**, assign a different key to each duration. Fresh installs have **F8 → 30 s**. The 60, 90 and 120 second rows start empty. Pick **F9** in the 60 second row to keep both available. Click a duration to choose what **Save clip** saves. Use **Clear** to release a key, or **Reset** to restore the defaults.
 
 Use function keys F1–F11 or F13–F24, optionally with modifiers. Add Ctrl or Alt to use letters or digits. Avoid combinations you need in other apps. Unavailable shortcuts are flagged and retried. Changing shortcuts keeps the current recording active and adjusts how much history is retained. A newly enabled longer replay needs time to fill.
 

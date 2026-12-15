@@ -28,6 +28,8 @@ fn decode(bytes: &[u8]) -> Result<Config> {
             && !(c.screen && c.pc == "app"),
         "Invalid preferences"
     );
+    c.options.feedback.normalize();
+    c.options.levels = c.options.levels.map(|v| v.min(100));
     Ok(c)
 }
 pub fn store(c: &Config) -> Result<()> {
@@ -63,6 +65,9 @@ pub fn ready(c: &mut Config, d: &Devices) -> bool {
         return false;
     };
     c.label = src.0.clone();
+    audio_ready(c, d)
+}
+pub fn audio_ready(c: &Config, d: &Devices) -> bool {
     (c.pc == "app" || d.outputs.iter().any(|x| x.1 == c.pc))
         && d.inputs.iter().any(|x| x.1 == c.mic)
 }

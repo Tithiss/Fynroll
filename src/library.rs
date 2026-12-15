@@ -12,6 +12,7 @@ use windows::{
 pub struct Clip {
     pub path: PathBuf,
     pub title: String,
+    pub game: String,
     pub seconds: u32,
     pub bytes: u64,
     pub detail: String,
@@ -26,7 +27,7 @@ pub fn list(dir: &Path) -> Vec<Clip> {
         if path.extension().and_then(|v| v.to_str()) != Some("mp4") {
             continue;
         }
-        let title = path.file_stem().unwrap().to_string_lossy().to_string();
+        let mut title = path.file_stem().unwrap().to_string_lossy().to_string();
         let time = f
             .metadata()
             .and_then(|m| m.modified())
@@ -39,12 +40,39 @@ pub fn list(dir: &Path) -> Vec<Clip> {
             .and_then(|s| s.strip_prefix("seconds="))
             .and_then(|s| s.parse().ok())
             .unwrap_or(30);
-        let detail = detail.lines().next().unwrap_or("Local clip").to_owned();
+        let first = detail.lines().next().unwrap_or("Local clip");
+        let (raw, tail) = first.split_once("  /").unwrap_or((first, ""));
+        let game = crate::games::friendly(raw);
+        if game != raw {
+            let base = if raw.to_ascii_lowercase().ends_with(".exe") {
+                &raw[..raw.len() - 4]
+            } else {
+                raw
+            };
+            if let Some(prefix) = title.get(..base.len()) {
+                if prefix.eq_ignore_ascii_case(base) {
+                    let rest = &title[base.len()..];
+                    if rest.is_empty()
+                        || rest
+                            .strip_prefix(' ')
+                            .is_some_and(|s| s.parse::<u32>().is_ok())
+                    {
+                        title = format!("{game}{rest}");
+                    }
+                }
+            }
+        }
+        let detail = if tail.is_empty() {
+            game.clone()
+        } else {
+            format!("{game}  /{tail}")
+        };
         clips.push(Clip {
             bytes: f.metadata().map(|m| m.len()).unwrap_or_default(),
             seconds,
             path,
             title,
+            game,
             detail,
             time,
             thumb: None,
@@ -89,6 +117,29 @@ pub fn finish(dir: &Path, stage: &Path, name: &str, detail: &str) -> Result<Stri
         .path;
     ensure!(file.metadata()?.len() > 1024, "Empty recording");
     let base = clean(name);
+    // Reserve display names of older clips without reading sidecars on every save.
+    let mut legacy = std::collections::HashSet::new();
+    for entry in fs::read_dir(dir)?.flatten() {
+        let path = entry.path();
+        if path
+            .extension()
+            .is_none_or(|ext| !ext.eq_ignore_ascii_case("mp4"))
+        {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let (raw, suffix) = stem
+            .rsplit_once(' ')
+            .filter(|(_, n)| n.parse::<u32>().is_ok())
+            .map_or((stem, ""), |(prefix, _)| (prefix, &stem[prefix.len()..]));
+        if let Some(game) = crate::games::known(raw) {
+            if game.eq_ignore_ascii_case(&base) {
+                legacy.insert(format!("{base}{suffix}"));
+            }
+        }
+    }
     for i in 1..100000 {
         let n = if i == 1 {
             base.clone()
@@ -96,7 +147,7 @@ pub fn finish(dir: &Path, stage: &Path, name: &str, detail: &str) -> Result<Stri
             format!("{base} {i}")
         };
         let target = dir.join(format!("{n}.mp4"));
-        if target.exists() || target.with_extension("txt").exists() {
+        if legacy.contains(&n) || target.exists() || target.with_extension("txt").exists() {
             continue;
         }
         fs::rename(&file, &target)?;
@@ -177,6 +228,29 @@ mod tests {
         assert_eq!(clean("..A:B*.."), "A B");
         assert_eq!(clean("CON"), "_CON");
         assert_eq!(clean("..."), "Clip");
+    }
+    #[test]
+    fn old_games() {
+        let tmp = crate::runtime::temp(&std::env::temp_dir()).unwrap();
+        std::fs::write(tmp.0.join("RobloxPlayerBeta 2.mp4"), []).unwrap();
+        std::fs::write(
+            tmp.0.join("RobloxPlayerBeta 2.txt"),
+            "RobloxPlayerBeta.exe  /  1080p 60 fps\nseconds=60",
+        )
+        .unwrap();
+        let v = list(&tmp.0);
+        assert_eq!(v[0].title, "Roblox 2");
+        assert_eq!(v[0].game, "Roblox");
+        assert_eq!(v[0].seconds, 60);
+        assert!(v[0].path.ends_with("RobloxPlayerBeta 2.mp4"));
+        fs::write(tmp.0.join("RobloxPlayerBeta.mp4"), []).unwrap();
+        let stage = tmp.0.join("stage");
+        fs::create_dir(&stage).unwrap();
+        fs::write(stage.join("test.mp4"), [0; 2048]).unwrap();
+        assert_eq!(
+            finish(&tmp.0, &stage, "Roblox", "Roblox").unwrap(),
+            "Roblox 3"
+        );
     }
     #[test]
     fn numbering() {

@@ -66,6 +66,18 @@ unsafe extern "system" fn screen(m: HMONITOR, _: HDC, _: *mut RECT, p: LPARAM) -
     }
     TRUE
 }
+pub fn process_path(pid: u32) -> Option<String> {
+    unsafe {
+        let proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 2048];
+        let mut len = 2048;
+        let ok =
+            QueryFullProcessImageNameW(proc, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len);
+        let _ = CloseHandle(proc);
+        ok.ok()?;
+        Some(wide(&buf))
+    }
+}
 unsafe extern "system" fn window(h: HWND, p: LPARAM) -> BOOL {
     if !IsWindowVisible(h).as_bool()
         || GetWindowTextLengthW(h) == 0
@@ -82,20 +94,17 @@ unsafe extern "system" fn window(h: HWND, p: LPARAM) -> BOOL {
     if GetWindowTextW(h, &mut title) == 0 {
         return TRUE;
     }
-    let Ok(proc) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-        return TRUE;
-    };
-    let mut buf = [0u16; 2048];
-    let mut len = 2048;
-    let ok =
-        QueryFullProcessImageNameW(proc, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len);
-    let _ = CloseHandle(proc);
-    if ok.is_ok() {
-        let path = wide(&buf);
-        let name = path.rsplit('\\').next().unwrap();
-        let label = format!("[{name}]: {}", wide(&title));
+    if let Some(path) = process_path(pid) {
+        let file = path.rsplit('\\').next().unwrap();
+        let title = wide(&title);
+        let (name, _) = crate::games::describe(&path, &title);
+        let label = if name.eq_ignore_ascii_case(&title) {
+            name
+        } else {
+            format!("{name}  ·  {title}")
+        };
         (*(p.0 as *mut Vec<Source>)).push(Source {
-            id: label.clone(),
+            id: format!("[{file}]: {title}"),
             label,
             handle: h.0 as usize,
             pid,
@@ -181,6 +190,7 @@ impl Ring {
     }
 }
 pub struct Session {
+    pub source: (usize, u32),
     pub since: Instant,
     pub fps: u32,
     child: Mutex<Child>,
@@ -204,19 +214,32 @@ impl Session {
         fps: u32,
         seconds: u32,
         dir: &str,
+        cursor: bool,
+        game: Option<&crate::games::Game>,
     ) -> Result<Self> {
         let (w, h) = RESOLUTIONS[q];
         let rate = bitrate(q, fps);
         let monitor = kind == "monitor_capture";
-        let (input, pid) = if cfg!(test) && kind == "pattern" {
-            (format!("testsrc2=size={w}x{h}:rate={fps},realtime"), 0)
+        let (input, pid, handle) = if cfg!(test) && kind == "pattern" {
+            (format!("testsrc2=size={w}x{h}:rate={fps},realtime"), 0, 0)
         } else {
-            let source = sources(monitor)
-                .into_iter()
-                .find(|s| s.id == id)
-                .context("Source unavailable")?;
+            let source = if let Some(g) = game {
+                ensure!(!monitor && g.alive(), "Game closed");
+                Source {
+                    handle: g.handle,
+                    pid: g.pid,
+                    id: g.id.clone(),
+                    label: g.name.clone(),
+                }
+            } else {
+                sources(monitor)
+                    .into_iter()
+                    .find(|s| s.id == id)
+                    .context("Source unavailable")?
+            };
+            let cursor = u8::from(cursor);
             let key = if monitor { "hmonitor" } else { "hwnd" };
-            (format!("gfxcapture={key}={}:width={w}:height={h}:resize_mode=scale_aspect:max_framerate={fps}:output_fmt=bgra",source.handle),source.pid)
+            (format!("gfxcapture={key}={}:capture_cursor={cursor}:width={w}:height={h}:resize_mode=scale_aspect:max_framerate={fps}:output_fmt=bgra",source.handle),source.pid,source.handle)
         };
         let gpu = !CPU.load(Relaxed);
         let mut cmd = command(&e.0);
@@ -344,6 +367,7 @@ impl Session {
             }
         });
         Ok(Self {
+            source: (handle, pid),
             child: Mutex::new(child),
             ring,
             count,
@@ -475,8 +499,14 @@ fn replay_media() -> Result<()> {
         thread::sleep(Duration::from_secs(1));
         let win = sources(false)
             .into_iter()
-            .find(|x| x.pid == pid && x.label.ends_with("]: FynrollSynthetic123"))
+            .find(|x| x.pid == pid && x.id.ends_with("]: FynrollSynthetic123"))
             .context("Missing test window")?;
+        let game = crate::games::identify(HWND(win.handle as _), &["ffplay.exe".into()])
+            .context("Test game not recognized")?;
+        ensure!(
+            game.pid == pid && game.id == win.id && game.alive(),
+            "Wrong game window"
+        );
         Session::start(
             &engine,
             "window_capture",
@@ -487,6 +517,8 @@ fn replay_media() -> Result<()> {
             30,
             3,
             &dir,
+            false,
+            Some(&game),
         )?
     } else {
         Session::start(
@@ -499,6 +531,8 @@ fn replay_media() -> Result<()> {
             if long { 60 } else { 30 },
             if long { 60 } else { 3 },
             &dir,
+            true,
+            None,
         )?
     };
     thread::sleep(Duration::from_secs(if long { 63 } else { 5 }));

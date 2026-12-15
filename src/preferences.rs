@@ -52,31 +52,151 @@ impl App {
         }
     }
     pub fn preferences(&mut self, ui: &mut Ui) {
-        ui.label(text("Settings", 31., WHITE).font(bold(31.)));
-        ui.add_space(12.);
-        ScrollArea::vertical()
-            .id_salt("preferences")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                let width = (ui.available_width() - 30.) / 2.;
-                ui.horizontal_top(|ui| {
-                    Frame::new()
-                        .fill(PANEL)
-                        .corner_radius(16)
-                        .inner_margin(22)
-                        .show(ui, |ui| {
-                            ui.vertical(|ui| {
-                                ui.set_width(width - 44.);
-                                self.controls(ui);
-                            });
-                        });
-                    ui.add_space(4.);
-                    ui.vertical(|ui| {
-                        ui.set_width(width);
-                        self.options(ui);
-                    });
-                });
+        let w = ui.available_width();
+        let side = if w < 800. { 168. } else { 205. };
+        ui.horizontal(|ui| {
+            ui.label(text("Settings", 31., WHITE).font(bold(31.)));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(text(
+                    format!("Fynroll   /   {}", updates::VERSION),
+                    13.,
+                    DIM,
+                ));
             });
+        });
+        ui.add_space(13.);
+        let region = ui.available_rect_before_wrap();
+        let left = Rect::from_min_size(region.min, vec2(side, region.height()));
+        ui.scope_builder(UiBuilder::new().max_rect(left), |ui| {
+            let entries = [
+                ("Capture", "monitor"),
+                ("Audio", "sound"),
+                ("Shortcuts", "keys"),
+                ("Notifications", "bell"),
+                ("General", "settings"),
+                ("Updates", "update"),
+            ];
+            for (i, (title, icon)) in entries.iter().enumerate() {
+                if i == 0 || i == 4 {
+                    if i == 4 {
+                        ui.add_space(9.);
+                    }
+                    ui.label(
+                        text(if i == 0 { "REPLAY" } else { "APPLICATION" }, 11., DIM)
+                            .font(bold(11.)),
+                    );
+                }
+                let (rect, res) = ui.allocate_exact_size(vec2(side, 42.), Sense::click());
+                let res = res.on_hover_cursor(CursorIcon::PointingHand);
+                if res.clicked() && self.tab != i {
+                    self.tab = i;
+                    self.tab_at = std::time::Instant::now();
+                }
+                let t = ui.ctx().animate_bool_with_time(res.id, self.tab == i, 0.18);
+                let hover =
+                    ui.ctx()
+                        .animate_bool_with_time(res.id.with("hover"), res.hovered(), 0.14);
+                let p = ui.painter();
+                let fg = DIM.lerp_to_gamma(WHITE, hover).lerp_to_gamma(GREEN, t);
+                p.rect_filled(
+                    rect,
+                    10.,
+                    BG.lerp_to_gamma(PANEL, hover)
+                        .lerp_to_gamma(Color32::from_rgb(39, 53, 35), t),
+                );
+                design::icon(p, rect.left_center() + vec2(23., 0.), icon, fg, 0.89);
+                p.text(
+                    rect.left_center() + vec2(45. + 2. * t, 0.),
+                    Align2::LEFT_CENTER,
+                    *title,
+                    bold(15.),
+                    fg,
+                );
+                if i == 5 && self.available.is_some() {
+                    p.circle_filled(rect.right_center() - vec2(17., 0.), 4., GREEN);
+                }
+            }
+        });
+        let t = (self.tab_at.elapsed().as_secs_f32() / 0.22).min(1.);
+        if t < 1. {
+            ui.ctx().request_repaint();
+        }
+        let body = Rect::from_min_max(pos2(left.right() + 20., region.top()), region.max)
+            .translate(vec2(0., 8. * (1. - t).powi(3)));
+        ui.scope_builder(UiBuilder::new().max_rect(body).id_salt(("settings-tab",self.tab)),|ui|{
+ui.set_opacity(1.-0.5*(1.-t).powi(2));
+ScrollArea::vertical().id_salt(("content",self.tab)).auto_shrink([false,false]).show(ui,|ui|{
+ui.set_width((ui.available_width()-12.).max(300.));
+match self.tab{
+0=>{panel(ui,|ui|self.controls(ui));panel(ui,|ui|self.video_controls(ui));}
+1=>panel(ui,|ui|self.audio_controls(ui)),
+2=>self.replay_keys(ui),
+3=>self.notifications(ui),
+4=>{self.startup.panel(ui);panel(ui,|ui|{
+ui.label(text("Clip library",20.,WHITE).font(bold(20.)));
+ui.label(text(self.dir.display().to_string(),14.,DIM));
+if btn(ui,"Open clips folder",165.,36.,false).clicked(){open(&self.dir);}
+ui.separator();
+ui.label(text("Closing the window keeps replay running. Use Quit in the Windows tray to stop recording.",14.,DIM));
+});}
+_=>self.options(ui)
+}
+});
+});
+    }
+    fn notifications(&mut self, ui: &mut Ui) {
+        let feedback = &mut self.c.options.feedback;
+        panel(ui, |ui| {
+            switch(ui, "Clip sound", &mut feedback.enabled);
+            ui.label(text("Play a confirmation when a clip is saved.", 13., DIM));
+            ui.add_enabled_ui(feedback.enabled, |ui| {
+                label(ui, "SOUND");
+                feedback.tone = segments(ui, "tone", &["Chime", "Soft", "Ping"], feedback.tone);
+                ui.add_space(5.);
+                level(ui, "Volume", &mut feedback.volume);
+            });
+        });
+        panel(ui, |ui| {
+            switch(ui, "On-screen popup", &mut feedback.banner);
+            ui.add_enabled_ui(feedback.banner, |ui| {
+                label(ui, "POSITION");
+                feedback.corner = segments(
+                    ui,
+                    "position",
+                    &["Top right", "Top left", "Bottom right", "Bottom left"],
+                    feedback.corner,
+                );
+                label(ui, "DURATION");
+                feedback.duration = segments(
+                    ui,
+                    "duration",
+                    &["Short", "Normal", "Long"],
+                    feedback.duration,
+                );
+            });
+        });
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(
+                feedback.banner || (feedback.enabled && feedback.volume > 0),
+                |ui| {
+                    if btn(ui, "Preview", 118., 38., true).clicked() {
+                        notify::show(
+                            0,
+                            if self.c.screen {
+                                &self.c.label
+                            } else {
+                                &self.c.id
+                            },
+                            self.c.screen,
+                            *feedback,
+                        );
+                    }
+                },
+            );
+            if btn(ui, "Reset", 96., 38., false).clicked() {
+                *feedback = Default::default();
+            }
+        });
     }
     fn replay_keys(&mut self, ui: &mut Ui) {
         Frame::new()
@@ -261,8 +381,6 @@ impl App {
         ui.add_space(12.);
     }
     fn options(&mut self, ui: &mut Ui) {
-        self.replay_keys(ui);
-        self.startup.panel(ui);
         Frame::new().fill(PANEL).corner_radius(16).inner_margin(22).show(ui,|ui|{
  ui.set_width(ui.available_width());
 
@@ -289,13 +407,53 @@ if btn(ui,"Download update",185.,38.,true).clicked(){self.check_updates(ui.ctx()
 });
 if btn(ui,"Release notes",165.,34.,false).clicked(){open(std::path::Path::new(updates::PAGE));}
 });
-        ui.add_space(12.);
-        Frame::new().fill(PANEL).corner_radius(16).inner_margin(22).show(ui,|ui|{
- ui.set_width(ui.available_width());
- ui.label(text("Playback",20.,WHITE).font(bold(20.)));
- ui.label(text("Changing capture or audio settings restarts replay. Shortcut changes keep recorded history up to the new limit.",14.,DIM));
- ui.label(text("Closing the window keeps Fynroll in the system tray. Use Quit to stop it completely.",14.,DIM));
- if btn(ui,"Open clips folder",162.,35.,false).clicked(){open(&self.dir);}
- });
     }
+}
+fn panel(ui: &mut Ui, show: impl FnOnce(&mut Ui)) {
+    Frame::new()
+        .fill(PANEL)
+        .corner_radius(16)
+        .inner_margin(22)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            show(ui);
+        });
+    ui.add_space(9.);
+}
+pub fn level(ui: &mut Ui, name: &str, value: &mut u8) {
+    ui.horizontal(|ui| {
+        ui.label(text(name, 14., WHITE));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(text(format!("{}%", *value), 14., GREEN).font(bold(14.)));
+            ui.spacing_mut().slider_width = (ui.available_width() - 16.).clamp(128., 390.);
+            ui.visuals_mut().selection.bg_fill = GREEN;
+            ui.visuals_mut().widgets.inactive.fg_stroke.color = GREEN;
+            ui.add(
+                Slider::new(value, 0..=100)
+                    .trailing_fill(true)
+                    .show_value(false),
+            );
+        });
+    });
+}
+pub fn switch(ui: &mut Ui, title: &str, state: &mut bool) {
+    ui.horizontal(|ui| {
+        ui.label(text(title, 19., WHITE).font(bold(19.)));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let (r, res) = ui.allocate_exact_size(vec2(45., 25.), Sense::click());
+            if res.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                *state = !*state;
+            }
+            let t = ui
+                .ctx()
+                .animate_bool_with_time(ui.id().with(title), *state, 0.14);
+            ui.painter()
+                .rect_filled(r, 13., Color32::from_gray(74).lerp_to_gamma(GREEN, t));
+            ui.painter().circle_filled(
+                r.left_center() + vec2(12.5 + 20. * t, 0.),
+                9.,
+                WHITE.lerp_to_gamma(BG, t),
+            );
+        });
+    });
 }
