@@ -4,7 +4,6 @@ use std::{
     fs::File,
     io::{Read, Seek, SeekFrom},
     path::PathBuf,
-    sync::OnceLock,
 };
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -215,7 +214,6 @@ pub fn fetch(u: Update) -> Result<Ready> {
     runtime::download(&url, &stage.0.join("release.zip"), u.size)?;
     extract(stage, &u)
 }
-static RESTART: OnceLock<PathBuf> = OnceLock::new();
 fn swap(target: &Path, ready: &Ready) -> Result<()> {
     ensure!(
         target.symlink_metadata()?.file_type().is_file(),
@@ -240,32 +238,53 @@ fn swap(target: &Path, ready: &Ready) -> Result<()> {
     }
     Ok(())
 }
+// Start the new image before closing the GUI. A failed launch leaves the old app usable.
+fn handoff(target: &Path, ready: &Ready, mut launch: std::process::Command) -> Result<()> {
+    swap(target, ready)?;
+    launch
+        .current_dir(target.parent().context("Missing application folder")?)
+        .env("FYNROLL_RESTART_AFTER", std::process::id().to_string());
+    if let Err(e) = launch.spawn() {
+        fs::rename(target.with_extension("exe.previous"), target)
+            .context("Could not restore the previous executable. Check Fynroll.exe.previous.")?;
+        return Err(e)
+            .context("Windows could not start the update. The previous version was restored.");
+    }
+    Ok(())
+}
 pub fn prepare(ready: &Ready) -> Result<()> {
     let target = std::env::current_exe()?;
     ensure!(
-        semver(&ready.version)? > semver(VERSION)? && RESTART.get().is_none(),
+        semver(&ready.version)? > semver(VERSION)?,
         "Already updated"
     );
-    swap(&target, ready)?;
-    let _ = RESTART.set(target);
-    Ok(())
+    handoff(&target, ready, std::process::Command::new(&target))
 }
-pub fn relaunch() {
-    if let Some(path) = RESTART.get() {
-        if std::process::Command::new(path).spawn().is_err() {
-            let backup = path.with_extension("exe.previous");
-            let _ = fs::rename(backup, path);
-            use windows::{core::w, Win32::UI::WindowsAndMessaging::*};
-            unsafe {
-                MessageBoxW(
-                    None,
-                    w!("Restart failed. Check Fynroll.exe and its previous backup."),
-                    w!("Fynroll"),
-                    MB_OK | MB_ICONERROR,
-                );
-            }
-        }
+
+// Wait before checking the tray window or registering hotkeys. The old process
+// may still be flushing a recording when the new executable starts.
+pub fn wait_for_restart() -> Result<()> {
+    use windows::Win32::{Foundation::*, System::Threading::*};
+    let Ok(value) = std::env::var("FYNROLL_RESTART_AFTER") else {
+        return Ok(());
+    };
+    std::env::remove_var("FYNROLL_RESTART_AFTER");
+    let pid = value.parse::<u32>()?;
+    ensure!(pid != std::process::id(), "Invalid restart request");
+    unsafe {
+        let handle = match OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            Ok(h) => h,
+            Err(e) if e.code() == ERROR_INVALID_PARAMETER.to_hresult() => return Ok(()),
+            Err(e) => return Err(e.into()),
+        };
+        let status = WaitForSingleObject(handle, 60000);
+        let _ = CloseHandle(handle);
+        ensure!(
+            status == WAIT_OBJECT_0,
+            "The previous Fynroll session hasn't closed. Quit it from the tray and reopen Fynroll."
+        );
     }
+    Ok(())
 }
 #[cfg(test)]
 mod tests {
@@ -311,7 +330,32 @@ mod tests {
         );
     }
     #[test]
+    fn failed_restart_restores_previous() -> Result<()> {
+        let stage = runtime::temp(&std::env::temp_dir())?;
+        let target = stage.0.join("old.exe");
+        let exe = stage.0.join("new.exe");
+        fs::write(&target, b"previous")?;
+        fs::write(&exe, b"invalid")?;
+        let ready = Ready {
+            exe,
+            hash: runtime::digest(b"invalid")?,
+            version: VERSION.into(),
+            _stage: stage,
+        };
+        assert!(handoff(&target, &ready, std::process::Command::new(&target)).is_err());
+        assert_eq!(fs::read(target)?, b"previous");
+        Ok(())
+    }
+    #[test]
     fn running_replacement() -> Result<()> {
+        if std::env::var_os("FYNROLL_RESTART_AFTER").is_some()
+            && std::env::var_os("FYNROLL_SWAP_TEST").is_some()
+        {
+            wait_for_restart()?;
+            ensure!(Path::new("closing").exists(), "Restart raced the old app");
+            fs::write("restarted", b"ok")?;
+            return Ok(());
+        }
         if std::env::var_os("FYNROLL_SWAP_TEST").is_none() {
             let dir = runtime::temp(&std::env::temp_dir())?;
             let copy = dir.0.join("Fynroll.exe");
@@ -326,6 +370,16 @@ mod tests {
                 String::from_utf8_lossy(&child.stdout)
             );
             ensure!(dir.0.join("Fynroll.exe.previous").exists(), "No backup");
+            for _ in 0..200 {
+                if dir.0.join("restarted").exists() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            ensure!(
+                dir.0.join("restarted").exists(),
+                "New process never resumed"
+            );
         } else {
             let target = std::env::current_exe()?;
             ensure!(
@@ -348,12 +402,14 @@ mod tests {
                 version: VERSION.into(),
                 _stage: stage,
             };
-            swap(&target, &ready)?;
-            RESTART.set(target).unwrap();
-            let status = std::process::Command::new(RESTART.get().unwrap())
-                .args(["--exact", "updates::tests::only_new_stable"])
-                .status()?;
-            ensure!(status.success(), "Could not restart");
+            let mut launch = std::process::Command::new(&target);
+            launch
+                .args(["--exact", "updates::tests::running_replacement"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            handoff(&target, &ready, launch)?;
+            std::thread::sleep(std::time::Duration::from_millis(350));
+            fs::write(target.with_file_name("closing"), b"ok")?;
         }
         Ok(())
     }

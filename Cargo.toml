@@ -1,7 +1,7 @@
 [package]
 name = "fynroll"
 edition = "2021"
-version = "0.8.0"
+version = "0.8.1"
 license = "GPL-3.0-or-later"
 
 [dependencies]

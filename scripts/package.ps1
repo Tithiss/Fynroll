@@ -37,3 +37,7 @@ if ($LASTEXITCODE) {throw 'Installer compilation failed'}
   $hash=(Get-FileHash "dist/$_" -Algorithm SHA256).Hash.ToLowerInvariant()
   "$hash  $_"
 } | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+# The staging directory contains a runnable copy. Keep only the packaged outputs.
+if ((Split-Path -Leaf $stage) -match '^stage-[0-9a-f-]{36}$' -and (Resolve-Path -LiteralPath (Split-Path -Parent $stage)).Path -eq (Resolve-Path -LiteralPath $env:CARGO_TARGET_DIR).Path) {
+    Remove-Item -LiteralPath $stage -Recurse -Force
+}

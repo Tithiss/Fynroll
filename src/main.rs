@@ -33,7 +33,7 @@ fn brand_pixels() -> &'static [u8] {
     include_bytes!(concat!(env!("OUT_DIR"), "/brand.rgba"))
 }
 fn main() -> eframe::Result {
-    match install::init() {
+    match updates::wait_for_restart().and_then(|_| install::init()) {
         Ok(false) => return Ok(()),
         Ok(true) => {}
         Err(e) => {
@@ -50,7 +50,7 @@ fn main() -> eframe::Result {
             unsafe {
                 MessageBoxW(
                     None,
-                    &HSTRING::from(format!("Could not open Fynroll folders. {e}")),
+                    &HSTRING::from(format!("Could not start Fynroll. {e}")),
                     w!("Fynroll"),
                     MB_OK | MB_ICONERROR,
                 );
@@ -80,7 +80,6 @@ fn main() -> eframe::Result {
         },
         Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx, tray::Tray::install(cc))))),
     )?;
-    updates::relaunch();
     Ok(())
 }
 struct App {

@@ -1,5 +1,13 @@
 # Changes
 
+## 0.8.1 · 2026-12-15
+
+- Install and restart now launches the verified replacement before closing Fynroll. The new session waits for the old one to exit before opening the window and registering hotkeys.
+- If Windows refuses to launch the new executable, the updater attempts to restore the previous version and shows an error.
+- The build script cleans up temporary packaging files after a successful build.
+
+**Upgrading from 0.8.0 or earlier?** The older updater still handles this first upgrade. If the window closes without returning, open Fynroll from the Start menu once. For an installed copy you can also quit from the tray and run the installer. The restart fix applies to subsequent updates.
+
 ## 0.8.0 · 2026-12-15
 
 - **Settings → Capture → Program** can follow a recognized game while you play. Alt-Tab keeps the game selected. Close it to resume your manual source. Screen mode always stays on your display. Switching sources starts a fresh replay. Clips still save only on command.
