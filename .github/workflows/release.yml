@@ -43,6 +43,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$env:GITHUB_REF_NAME" Fynroll-Setup.exe Fynroll-Windows.zip SHA256SUMS.txt --repo "$env:GITHUB_REPOSITORY" --verify-tag --draft --title "Fynroll $env:GITHUB_REF_NAME | Instant replay for Windows" --notes "Windows 11 x64 preview. Run Fynroll-Setup.exe to install for your account. Setup prepares FFmpeg (~119 MB). The ZIP is optional for portable use. Capture begins on launch. See START-HERE.txt for offline setup and upgrades. Unsigned build. Matching source included."
+          gh release create "$env:GITHUB_REF_NAME" Fynroll-Setup.exe Fynroll-Windows.zip SHA256SUMS.txt --repo "$env:GITHUB_REPOSITORY" --verify-tag --draft --title "Flick $env:GITHUB_REF_NAME | Instant replay for Windows" --notes "Windows 11 x64 preview. Run Fynroll-Setup.exe to install for your account. Setup prepares FFmpeg (~119 MB). The ZIP is optional for portable use. Capture begins on launch. See START-HERE.txt for offline setup and upgrades. Unsigned build. Matching source included."
 
 

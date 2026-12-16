@@ -50,8 +50,8 @@ fn main() -> eframe::Result {
             unsafe {
                 MessageBoxW(
                     None,
-                    &HSTRING::from(format!("Could not start Fynroll. {e}")),
-                    w!("Fynroll"),
+                    &HSTRING::from(format!("Could not start Flick. {e}")),
+                    w!("Flick by Tithiss"),
                     MB_OK | MB_ICONERROR,
                 );
             }
@@ -73,7 +73,7 @@ fn main() -> eframe::Result {
             height: 128,
         });
     eframe::run_native(
-        "Fynroll",
+        "Flick by Tithiss",
         eframe::NativeOptions {
             viewport,
             ..Default::default()

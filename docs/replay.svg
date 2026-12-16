@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="210" viewBox="0 0 1000 210" role="img" aria-labelledby="title desc">
+  <title id="title">Flick instant replay</title>
+  <desc id="desc">The last 30 seconds of gameplay become an MP4 when you press F8.</desc>
+  <defs>
+    <linearGradient id="wash" x2="1" y2=".3"><stop stop-color="#101117"/><stop offset="1" stop-color="#1b2022"/></linearGradient>
+    <linearGradient id="signal"><stop stop-color="#82966a"/><stop offset=".65" stop-color="#bcf873"/><stop offset="1" stop-color="#e1ff9d"/></linearGradient>
+  </defs>
+  <rect width="1000" height="210" rx="24" fill="url(#wash)"/>
+  <g font-family="Segoe UI,Arial,sans-serif" font-weight="600">
+    <circle cx="47" cy="43" r="6" fill="#bcf873"/>
+    <text x="64" y="49" font-size="17" letter-spacing="2" fill="#f3f5fb">REPLAY READY</text>
+    <text x="747" y="49" text-anchor="end" font-size="17" fill="#b9bfd0">1080p  ·  60 FPS</text>
+    <path d="M42 110H747" stroke="#42464e"/>
+    <path d="M44 106v8 M51 90v40 M58 83v54 M65 76v68 M72 70v80 M79 74v72 M86 72v76 M93 81v58 M100 87v46 M107 95v30 M114 103v14 M121 92v36 M128 92v36 M135 86v48 M142 87v46 M149 90v40 M156 90v40 M163 99v22 M170 97v26 M177 102v16 M184 102v16 M191 100v20 M198 103v14 M205 94v32 M212 94v32 M219 90v40 M226 89v42 M233 93v34 M240 92v36 M247 101v18 M254 97v26 M261 90v40 M268 85v50 M275 75v70 M282 77v66 M289 71v78 M296 76v68 M303 82v56 M310 88v44 M317 103v14 M324 93v34 M331 86v48 M338 77v66 M345 70v80 M352 73v74 M359 70v80 M366 79v62 M373 83v54 M380 92v36 M387 103v14 M394 93v34 M401 91v38 M408 83v54 M415 83v54 M422 86v48 M429 86v48 M436 96v28 M443 94v32 M450 100v20 M457 102v16 M464 100v20 M471 105v10 M478 98v24 M485 99v22 M492 94v32 M499 92v36 M506 95v30 M513 93v34 M520 101v18 M527 99v22 M534 93v34 M541 88v44 M548 79v62 M555 80v60 M562 73v74 M569 76v68 M576 81v58 M583 86v48 M590 100v20 M597 95v30 M604 89v42 M611 78v64 M618 71v78 M625 72v76 M632 68v84 M639 76v68 M646 80v60 M653 89v42 M660 100v20 M667 94v32 M674 92v36 M681 82v56 M688 81v58 M695 82v56 M702 82v56 M709 91v38 M716 91v38 M723 98v24 M730 101v18 M737 99v22" stroke="url(#signal)" stroke-width="4" stroke-linecap="round"/>
+    <path d="M748 65V155" stroke="#fff" stroke-width="2"/>
+    <path d="M742 64h12l-6 7Z" fill="#fff"/>
+    <g fill="#c4cbd7" font-size="16"><text x="42" y="184">−30s</text><text x="395" y="184" text-anchor="middle">−15s</text><text x="748" y="184" text-anchor="end">Now</text></g>
+    <rect x="803" y="54" width="153" height="104" rx="18" fill="#729447"/>
+    <rect x="803" y="47" width="153" height="104" rx="18" fill="#bcf873"/>
+    <g text-anchor="middle" fill="#101117"><text x="879" y="105" font-size="50" font-weight="700">F8</text><text x="879" y="131" font-size="17">Save clip</text></g>
+  </g>
+</svg>

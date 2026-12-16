@@ -5,7 +5,7 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
 $root = "$env:LOCALAPPDATA\Programs\Fynroll"
 $videos = Join-Path ([Environment]::GetFolderPath('MyVideos','Create')) 'Fynroll'
 $preferences = "$env:LOCALAPPDATA\Fynroll"
-$shortcut = Join-Path ([Environment]::GetFolderPath('Programs','Create')) 'Fynroll.lnk'
+$shortcut = Join-Path ([Environment]::GetFolderPath('Programs','Create')) 'Flick by Tithiss.lnk'
 $old = "$env:RUNNER_TEMP\Portable Fynroll"
 foreach ($path in @($root,$videos,$preferences,$shortcut,$old)) {
     if (Test-Path -LiteralPath $path) {throw "Test requires an empty profile at $path"}

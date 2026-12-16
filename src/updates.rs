@@ -281,7 +281,7 @@ pub fn wait_for_restart() -> Result<()> {
         let _ = CloseHandle(handle);
         ensure!(
             status == WAIT_OBJECT_0,
-            "The previous Fynroll session hasn't closed. Quit it from the tray and reopen Fynroll."
+            "The previous Flick session hasn't closed. Quit it from the tray and reopen Flick."
         );
     }
     Ok(())

@@ -32,7 +32,10 @@ static QUITTING: AtomicBool = AtomicBool::new(false);
 static RECORDING: AtomicBool = AtomicBool::new(false);
 pub fn existing(background: bool) -> bool {
     unsafe {
-        if let Ok(h) = FindWindowW(None, w!("Fynroll")) {
+        for title in [w!("Flick by Tithiss"), w!("Fynroll")] {
+            let Ok(h) = FindWindowW(None, title) else {
+                continue;
+            };
             if !GetPropW(h, w!("Fynroll.Tray.v2")).is_invalid() {
                 return background || PostMessageW(h, OPEN, WPARAM(0), LPARAM(0)).is_ok();
             }
@@ -77,9 +80,9 @@ unsafe fn icon(h: HWND, op: NOTIFY_ICON_MESSAGE) -> bool {
             HICON(id as _)
         };
         let tip = if RECORDING.load(Relaxed) {
-            "Fynroll  •  Buffering"
+            "Flick  •  Buffering"
         } else {
-            "Fynroll  •  Standby"
+            "Flick  •  Standby"
         };
         for (a, b) in data.szTip.iter_mut().zip(tip.encode_utf16()) {
             *a = b;
@@ -133,9 +136,9 @@ unsafe extern "system" fn proc(
                 WM_LBUTTONUP => restore(h),
                 WM_RBUTTONUP | WM_CONTEXTMENU => {
                     if let Ok(menu) = CreatePopupMenu() {
-                        let _ = AppendMenuW(menu, MF_STRING, 1, w!("Open Fynroll"));
+                        let _ = AppendMenuW(menu, MF_STRING, 1, w!("Open Flick"));
                         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-                        let _ = AppendMenuW(menu, MF_STRING, 2, w!("Quit Fynroll"));
+                        let _ = AppendMenuW(menu, MF_STRING, 2, w!("Quit Flick"));
                         let mut p = POINT::default();
                         let _ = GetCursorPos(&mut p);
                         let _ = SetForegroundWindow(h);

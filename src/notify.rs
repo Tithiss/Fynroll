@@ -220,7 +220,7 @@ unsafe fn popup(seconds: u32, r: RECT, serial: u64, opts: Feedback) -> windows::
         let ease = |delay: u128| (1. - (t.saturating_sub(delay) as f32 / 240.).min(1.)).powi(3);
         line("✓", 22, 17 + (10. * ease(0)) as i32, 34, green);
         line(
-            "FYNROLL   /   CLIP SAVED",
+            "FLICK   /   CLIP SAVED",
             70 + (20. * ease(0)) as i32,
             13,
             14,

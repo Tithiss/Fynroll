@@ -28,9 +28,9 @@ BEGIN
  BEGIN
   BLOCK "040904B0"
   BEGIN
-   VALUE "FileDescription", "Fynroll - Instant Replay\0"
+   VALUE "FileDescription", "Flick by Tithiss - Instant Replay\0"
    VALUE "FileVersion", "{v}\0"
-   VALUE "ProductName", "Fynroll\0"
+   VALUE "ProductName", "Flick by Tithiss\0"
    VALUE "ProductVersion", "{v}\0"
    VALUE "OriginalFilename", "Fynroll.exe\0"
   END

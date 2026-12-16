@@ -1,5 +1,11 @@
 # Changes
 
+## 0.9.0 · 2026-12-16
+
+- Fynroll is now Flick. Look for **Flick by Tithiss** in the Windows installer and Start menu. The app, tray and clip popup now use the new name.
+- Existing update links, executable filenames, preferences and recording folders stay the same. In-app upgrades keep existing shortcuts. Run Setup to refresh the Start menu name.
+- The new README includes a replay timeline, a first-clip walkthrough and an example with four replay shortcuts.
+
 ## 0.8.1 · 2026-12-15
 
 - Install and restart now launches the verified replacement before closing Fynroll. The new session waits for the old one to exit before opening the window and registering hotkeys.

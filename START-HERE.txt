@@ -1,8 +1,10 @@
-FYNROLL   /   WINDOWS 11 x64   /   PREVIEW
+FLICK BY TITHISS   /   WINDOWS 11 x64   /   PREVIEW
+
+Formerly Fynroll. Download names and storage paths stay the same.
 
 Recommended installation
 Run Fynroll-Setup.exe. Setup installs under %LOCALAPPDATA%\Programs\Fynroll.
-Launch from Start. Clips go to Videos\Fynroll. Preferences go to
+Open Flick by Tithiss from Start. Clips go to Videos\Fynroll. Preferences go to
 %LOCALAPPDATA%\Fynroll. Quit from the tray before uninstalling via
 Windows Settings > Apps > Installed apps. Clips and preferences remain.
 

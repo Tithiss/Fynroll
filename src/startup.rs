@@ -19,6 +19,14 @@ fn shortcut() -> Result<PathBuf> {
     }
 }
 fn configure(path: &Path, target: &Path, set: Option<bool>) -> Result<bool> {
+    configure_link(path, target, set, ARG)
+}
+fn configure_link(
+    path: &Path,
+    target: &Path,
+    set: Option<bool>,
+    args_expected: &str,
+) -> Result<bool> {
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
         struct Com;
@@ -40,22 +48,30 @@ fn configure(path: &Path, target: &Path, set: Option<bool>) -> Result<bool> {
             link.GetArguments(&mut args)?;
             let decode = |s: &[u16]| String::from_utf16_lossy(s.split(|c| *c == 0).next().unwrap());
             ensure!(
-                decode(&args) == ARG && Path::new(&decode(&dest)) == target,
-                "The startup shortcut belongs to another copy of Fynroll."
+                decode(&args) == args_expected && Path::new(&decode(&dest)) == target,
+                "The startup shortcut belongs to another copy of Flick."
             );
         }
         match set {
             Some(true) if !exists => {
                 link.SetPath(&HSTRING::from(target.as_os_str()))?;
-                link.SetArguments(w!("--background"))?;
+                link.SetArguments(&HSTRING::from(args_expected))?;
                 link.SetWorkingDirectory(&HSTRING::from(target.parent().unwrap().as_os_str()))?;
-                link.SetDescription(w!("Start Fynroll in the system tray"))?;
+                link.SetDescription(w!("Start Flick in the system tray"))?;
                 file.Save(&name, true)?;
             }
             Some(false) if exists => std::fs::remove_file(path)?,
             _ => {}
         }
         Ok(path.try_exists()?)
+    }
+}
+pub fn retire_old_link(dir: &Path, target: &Path) {
+    if matches!(
+        configure_link(&dir.join("Flick by Tithiss.lnk"), target, None, ""),
+        Ok(true)
+    ) {
+        let _ = configure_link(&dir.join("Fynroll.lnk"), target, Some(false), "");
     }
 }
 pub fn remove_owned() {
@@ -142,6 +158,20 @@ impl Startup {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shortcut_upgrade() {
+        let d = crate::runtime::temp(&std::env::temp_dir()).unwrap();
+        let old = d.0.join("Fynroll.lnk");
+        let target = std::env::current_exe().unwrap();
+        configure_link(&old, &target, Some(true), "").unwrap();
+        retire_old_link(&d.0, &target);
+        assert!(old.exists());
+        configure_link(&d.0.join("Flick by Tithiss.lnk"), &target, Some(true), "").unwrap();
+        retire_old_link(&d.0, &target.with_file_name("other.exe"));
+        assert!(old.exists());
+        retire_old_link(&d.0, &target);
+        assert!(!old.exists());
+    }
     #[test]
     fn shortcut_round_trip() {
         let path =

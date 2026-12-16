@@ -1,65 +1,98 @@
-<img src="docs/icon.png" width="72" alt="">
+<p align="center"><img src="docs/icon.png" width="80" alt=""></p>
 
-# Fynroll · Instant replay for Windows
+<h1 align="center">Flick</h1>
 
-Press **F8** to save the last 30 seconds by default. Assign more shortcuts for longer replays. Choose a window or monitor, mix in your mic, and browse MP4 clips on your PC. Built in Rust for Windows 11 x64. No account or OBS Studio installation required.
+<p align="center"><strong>Press <kbd>F8</kbd> and the last 30 seconds are yours.</strong><br>
+Instant replay for Windows 11 x64 · Built in Rust by Tithiss</p>
 
-**Preview software.** Check the capture status before playing. Missing devices, protected windows and unsupported drivers can interrupt recording. Performance varies by game and hardware.
+<p align="center">
+  <a href="https://github.com/Tithiss/Fynroll/releases/latest/download/Fynroll-Setup.exe"><strong>Download Flick for Windows</strong></a>
+  &nbsp; · &nbsp; <a href="https://github.com/Tithiss/Fynroll/releases/latest/download/Fynroll-Windows.zip">Portable ZIP</a>
+  &nbsp; · &nbsp; <a href="https://github.com/Tithiss/Fynroll/releases/latest">Release notes</a>
+  &nbsp; · &nbsp; <a href="https://tithiss.github.io/Fynroll/">Website</a>
+</p>
 
-[Install for Windows](https://github.com/Tithiss/Fynroll/releases/latest/download/Fynroll-Setup.exe) · [Portable ZIP](https://github.com/Tithiss/Fynroll/releases/latest/download/Fynroll-Windows.zip) · [Website](https://tithiss.github.io/Fynroll/) · [Release notes](https://github.com/Tithiss/Fynroll/releases/latest)
+![Replay timeline showing the last 30 seconds and the F8 save key](docs/replay.svg)
 
-## Get started
+Flick keeps a rolling replay in memory while you play. When something happens, press your shortcut to save an MP4 on your PC. You can keep playing while Flick finishes the file.
 
-1. Run **Fynroll-Setup.exe**. The English/French installer installs for your account under `%LOCALAPPDATA%\Programs\Fynroll`, adds a Start menu entry and offers a desktop shortcut. This preview is unsigned.
-2. Setup prepares a verified [FFmpeg build](https://github.com/GyanD/codexffmpeg/releases/tag/9.1) (~119 MB) unless a verified copy is available. If you already use the portable ZIP, disable its launch at sign-in, quit from the tray, and select **Copy clips and preferences** during setup. Choose your old folder. Existing names are skipped. The originals stay intact.
-3. Launch Fynroll from Start. Capture starts immediately on your primary screen with PC audio and the mic off. Choose a different source or audio device in Settings. Changing capture options starts a fresh replay.
-4. Press **F8**. A sound and notification confirm a save. Only elapsed footage is available while warming up. Open the library to play your clips.
-5. Closing the window keeps recording. Choose **Quit** in the system tray to stop. Launch at sign-in is optional.
+**No account, subscription or OBS installation required.** Recording works offline after setup. Flick never uploads your clips.
 
-## Game detection and clip filters
+> **Coming from Fynroll?** You're in the right place. Flick is the new name for this project. The download filenames, update address and storage folders still use `Fynroll` so existing installations keep working.
 
-In **Settings → Capture**, Screen stays on the display you select. Program has **Follow foreground games** on by default. Choose a fallback window. A recognized game takes over when you play, stays selected across Alt-Tab, and releases capture when its window closes. Changing sources clears unsaved history. Save clips with a shortcut or **Save clip**.
+## Save your first clip
 
-Detection uses local executable names, game folders and engine files. If a game is missed, select its window and tick **Also recognize**. Disable following to stay on one window. For isolated app audio, use **Audio → Selected program only**.
+1. **Install** [Fynroll-Setup.exe](https://github.com/Tithiss/Fynroll/releases/latest/download/Fynroll-Setup.exe) and open **Flick by Tithiss** from Start. Setup prepares [FFmpeg](https://github.com/GyanD/codexffmpeg/releases/tag/9.1) once, a download of about 119 MB. This preview is unsigned.
+2. **Check the source.** Flick starts on your primary display with PC audio on and your microphone off. Open **Settings → Capture** to choose a game window or another display.
+3. **Play for 30 seconds**, then press <kbd>F8</kbd>. A sound and a popup confirm the save. Pressing earlier saves the history available so far.
+4. **Open Library** and click a thumbnail to watch. Installed copies save to **Videos → Fynroll**.
 
-Use **Filter by game** in the library alongside search or favorites. Older clips with recognizable labels such as RobloxPlayerBeta appear under Roblox. Files on disk keep their original names.
+Closing the window keeps replay running in the system tray. To stop recording, right-click the tray icon and choose **Quit Flick**.
 
-Use **Notifications** to preview a sound and popup, change the volume, or turn either off. Recording levels are independent and live under **Audio**.
+## Pick what goes into the replay
 
-## Replay shortcuts and quality
+| If you want to… | Choose |
+| --- | --- |
+| Keep everything on one monitor | **Capture → Screen** and select the display. Launching a game leaves that choice alone. |
+| Follow the game you're playing | **Capture → Program → Follow foreground games**. Flick stays with the game through Alt-Tab and returns to your selected window when the game closes. |
+| Keep one window selected | **Program** with game following off. If a game goes unrecognized, you can also mark it with **Also recognize** while following is on. |
+| Leave calls and music out | **Audio → Selected program only** in Program mode. Adjust PC and mic levels independently. |
+| Find a clip from last night | **Library → Filter by game**, then search or check your favorites. Older RobloxPlayerBeta clips appear under Roblox. |
+| Change the save confirmation | **Notifications** lets you preview three sounds, set the volume and choose the popup corner and duration. |
 
-Under **Settings → Shortcuts**, assign a different key to each duration. Fresh installs have **F8 → 30 s**. The 60, 90 and 120 second rows start empty. Pick **F9** in the 60 second row to keep both available. Click a duration to choose what **Save clip** saves. Use **Clear** to release a key, or **Reset** to restore the defaults.
+Switching sources starts a fresh replay. Save anything you want to keep before switching.
 
-Use function keys F1–F11 or F13–F24, optionally with modifiers. Add Ctrl or Alt to use letters or digits. Avoid combinations you need in other apps. Unavailable shortcuts are flagged and retried. Changing shortcuts keeps the current recording active and adjusts how much history is retained. A newly enabled longer replay needs time to fill.
+## One shortcut for a quick play, another for a whole round
 
-Set resolution and FPS independently. The table shows target video rates in Mbps.
+Open **Settings → Shortcuts**. Assign <kbd>F9</kbd> to **60 seconds** and leave <kbd>F8</kbd> on **30 seconds**. Both keys use the same recording.
+
+| Replay | Default | Example setup |
+| --- | --- | --- |
+| 30 seconds | <kbd>F8</kbd> | <kbd>F8</kbd> |
+| 60 seconds | Unassigned | <kbd>F9</kbd> |
+| 90 seconds | Unassigned | <kbd>Ctrl</kbd> + <kbd>F8</kbd> |
+| 120 seconds | Unassigned | <kbd>Ctrl</kbd> + <kbd>F9</kbd> |
+
+Click a duration to set the **Save clip** button. New longer replays need time to fill. If a shortcut is busy, try another function key or a letter with Ctrl or Alt.
+
+## Quality and performance
+
+Choose **720p, 1080p or 1440p** independently of **24, 30, 60 or 120 FPS**. Flick uses NVIDIA NVENC when available and falls back to CPU encoding with x264. If the game slows down, try 720p at 30 FPS first. Actual frame rates depend on the source, hardware and GPU load.
+
+<details>
+<summary>Target video bitrates in Mbps</summary>
 
 | Resolution | 24 FPS | 30 FPS | 60 FPS | 120 FPS |
-|---|---:|---:|---:|---:|
+| --- | ---: | ---: | ---: | ---: |
 | 720p | 4 | 5 | 8 | 14 |
 | 1080p | 8 | 9 | 15 | 26 |
 | 1440p | 13 | 15 | 25 | 42 |
 
-Fynroll prefers NVENC and falls back to CPU encoding. Higher rates use more resources. Actual frame delivery depends on the source, hardware and game. Try 720p at 30 FPS if gameplay slows down.
+</details>
 
-Installed copies save clips in **Videos → Fynroll** and preferences in `%LOCALAPPDATA%\Fynroll`. To uninstall, quit from the tray and use Windows Settings → Apps → Installed apps. Clips and preferences are retained.
+## Installation and updates
 
-Portable use is still available. Extract **Fynroll-Windows.zip** into a writable folder and open Fynroll.exe. Portable updates keep this layout. To switch to installed mode, run Setup once.
+**Installed** · Settings live in `%LOCALAPPDATA%\Fynroll`. Uninstalling through Windows keeps your clips and preferences.
 
-## Updates
+**Portable** · Extract the entire ZIP into a writable folder and run `Fynroll.exe`. Clips and settings stay beside it. To switch to the installer, disable portable startup, quit from the tray and choose **Copy clips and preferences** during setup. See [offline setup and older versions](START-HERE.txt).
 
-Fynroll checks the [latest stable GitHub release](https://github.com/Tithiss/Fynroll/releases/latest) in the background on launch. A green dot appears on Settings when a newer version is available. You can turn off startup checks or check manually. Choose **Download update**, then **Install and restart** when you are ready. The app verifies the GitHub SHA-256 digest and embedded version. Restart clears unsaved replay history. Clips and preferences stay in place.
+**Updates** · Open **Settings → Updates → Check for updates**, then choose **Download update → Install and restart**. Flick verifies the package digest and version. Startup checks are optional. Save your replay before restarting. In-app upgrades can leave the old Start menu shortcut labeled Fynroll. Run the new installer to refresh it.
 
-Version 0.4.0 requires one manual upgrade. Use a fresh folder and copy your Clips folder. See [migration instructions](START-HERE.txt).
+## Help and development
 
-## Build
+Protected windows, missing devices or drivers can interrupt capture. Check the replay status before playing. [Report an issue](https://github.com/Tithiss/Fynroll/issues/new) with your Windows version, GPU, source mode and steps to reproduce it. Keep private recordings and personal paths out of public reports.
 
-Install stable Rust for x86_64-pc-windows-msvc, Visual Studio C++ Build Tools and Windows SDK. Run `cargo build --locked --release --bins` or `./scripts/package.ps1` in PowerShell. The packaging script builds with the static MSVC runtime. It downloads a pinned, SHA-256-verified portable Inno Setup compiler into the build directory and produces both packages under dist. See [contributing](CONTRIBUTING.md) and [release guide](RELEASING.md).
+<details>
+<summary>Build from source</summary>
 
-## Rights and privacy
+Install stable Rust for `x86_64-pc-windows-msvc`, Visual Studio C++ Build Tools and the Windows SDK. From PowerShell, run `cargo build --locked --release --bins`. To test and package both downloads, run `./scripts/package.ps1`. The script uses the static MSVC runtime and verifies a pinned Inno Setup compiler. Packages appear under `dist`.
 
-Record only what you have permission to capture and share. Check the game publisher’s terms, music rights and voice-chat consent. Screen capture may include messages or private information. See [privacy](PRIVACY.md), [security](SECURITY.md) and [credits](NOTICE.md).
+[Contributing](CONTRIBUTING.md) · [Release guide](RELEASING.md) · [Changelog](CHANGELOG.md)
 
-Fynroll is distributed under [GPL-3.0-or-later](LICENSE), without warranty. Third-party components retain their licenses. This independent project is unaffiliated with NVIDIA, Microsoft or any game publisher.
+</details>
 
+Record and share only with permission. Screen capture can include messages, notifications and voice chat. Review the file before sharing.
 
+Flick by Tithiss is an independent project, unaffiliated with [ZeeEmn/FLICK](https://github.com/ZeeEmn/FLICK), hardware vendors or game publishers. Distributed without warranty under [GPL-3.0-or-later](LICENSE).
+
+[Privacy](PRIVACY.md) · [Security](SECURITY.md) · [Third-party credits](NOTICE.md)

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Fynroll · Instant replay for Windows</title>
+<title>Flick by Tithiss · Instant replay for Windows</title>
 <meta name="description" content="Save the last 30–120 seconds of gameplay on your PC. Local MP4 replay, window capture, microphone mixing and NVENC.">
 <link rel="icon" href="icon.png">
 <style>
@@ -17,15 +17,15 @@ kbd{display:block;width:46%;margin:13% auto 16%;text-align:center;font:700 clamp
 aside{display:grid;grid-template-columns:repeat(3,1fr);gap:4%;border-block:1px solid #303138;padding:34px 0}h2{font-size:19px;margin:0}aside p,footer,.fine{font-size:14px}footer{padding:28px 0;flex-wrap:wrap}
 @media(max-width:780px){main,aside{grid-template-columns:1fr;gap:24px}main{padding:42px 0}section{padding:22px}kbd{margin:6% auto 12%}}
 </style></head>
-<body><header><div class="brand"><img src="icon.png" width="42" height="42" alt="">Fynroll</div><a id="repo" href="../README.md">Project &amp; source ↗</a></header>
+<body><header><div class="brand"><img src="icon.png" width="42" height="42" alt="">Flick</div><a id="repo" href="../README.md">Project &amp; source ↗</a></header>
 <main><div><small>WINDOWS 11 x64 &nbsp; / &nbsp; PREVIEW</small>
 <h1>That last play.<br><em>Saved.</em></h1>
-<p>Hit F8 for the last 30 seconds. Add your own shortcuts for up to two minutes. Fynroll saves an MP4 on your PC, ready to replay or share.</p>
+<p>Hit F8 for the last 30 seconds. Add your own shortcuts for up to two minutes. Flick saves an MP4 on your PC, ready to replay or share.</p>
 <div class="controls"><a class="cta" id="download" href="../dist/Fynroll-Setup.exe">Install for Windows ↓</a><a id="notes" href="../CHANGELOG.md">Release notes</a></div>
-<p class="fine">Run Fynroll-Setup.exe, then open Fynroll from Start. Clips go to Videos / Fynroll. Setup prepares FFmpeg (~119 MB). Unsigned preview. <a id="portable" href="../dist/Fynroll-Windows.zip">Portable ZIP</a></p></div>
+<p class="fine">Run Fynroll-Setup.exe, then open Flick by Tithiss from Start. Clips go to Videos / Fynroll. Setup prepares FFmpeg (~119 MB). Unsigned preview. <a id="portable" href="../dist/Fynroll-Windows.zip">Portable ZIP</a></p></div>
 <section aria-label="F8 saves a replay"><div class="track"><em>● REPLAY</em><span>1080p &nbsp; 60 FPS</span></div><kbd>F8</kbd><div class="bars" aria-hidden="true"></div><div class="track"><span>−00:30</span><em>NOW</em></div></section></main>
 <aside><div><h2>Choose what’s in frame</h2><p>Follow foreground games in Program mode or stay on one display in Screen mode. Filter saved clips by game.</p></div><div><h2>Set your quality</h2><p>Pair 720p, 1080p or 1440p with 24, 30, 60 or 120 FPS. Use NVIDIA hardware encoding where available, with x264 as a fallback.</p></div><div><h2>Keep it local</h2><p>Capture starts on launch, with the mic off by default. Closing keeps it active. Quit from the tray to stop.</p></div></aside>
-<footer><span>Record with permission. Independent, open-source software.</span><a id="privacy" href="../PRIVACY.md">Privacy</a><a id="license" href="../LICENSE">GPL v3 or later</a></footer>
+<footer><span>Record with permission. Flick by Tithiss · Formerly Fynroll.</span><a id="privacy" href="../PRIVACY.md">Privacy</a><a id="license" href="../LICENSE">GPL v3 or later</a></footer>
 <script>
 const bars=document.querySelector('.bars');
 for(let i=0;i<64;i++){const b=document.createElement('i');b.style.height=(9+76*Math.abs(Math.sin(i*.19)*Math.cos(i*.72)))+'%';bars.append(b)}

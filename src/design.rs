@@ -292,7 +292,7 @@ impl App {
                 let logo = box_at(20., 23., 38., 38.);
                 let tex = self.design.logo.get_or_insert_with(|| {
                     ctx.load_texture(
-                        "Fynroll",
+                        "Flick",
                         ColorImage::from_rgba_unmultiplied([128, 128], brand_pixels()),
                         TextureOptions::LINEAR,
                     )
@@ -346,7 +346,7 @@ impl App {
                     box_at(16., h - 70., 46., 46.),
                     "quit",
                     "quit",
-                    "Quit Fynroll",
+                    "Quit Flick",
                     false,
                 ) {
                     if let Some(t) = &self.tray {

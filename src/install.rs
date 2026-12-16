@@ -101,6 +101,12 @@ pub fn init() -> Result<bool> {
     fs::create_dir_all(&paths.data)?;
     fs::create_dir_all(&paths.clips)?;
     if prepare {
+        // Only retire shortcuts after Setup has created replacements to this same app.
+        for folder in [&FOLDERID_Programs, &FOLDERID_Desktop] {
+            if let Ok(dir) = known(folder) {
+                crate::startup::retire_old_link(&dir, &root.join("Fynroll.exe"));
+            }
+        }
         if let Some(source) = args.next() {
             let source = PathBuf::from(source);
             import(&source, &paths)?;

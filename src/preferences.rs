@@ -40,7 +40,7 @@ impl App {
             Ok(ResultKind::Checked(r)) => {
                 self.update_note = r
                     .as_ref()
-                    .map(|u| format!("Fynroll {} is available.", u.version))
+                    .map(|u| format!("Flick {} is available.", u.version))
                     .unwrap_or_else(|| "You’re up to date.".into());
                 self.available = r;
             }
@@ -57,11 +57,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(text("Settings", 31., WHITE).font(bold(31.)));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(text(
-                    format!("Fynroll   /   {}", updates::VERSION),
-                    13.,
-                    DIM,
-                ));
+                ui.label(text(format!("Flick   /   {}", updates::VERSION), 13., DIM));
             });
         });
         ui.add_space(13.);
@@ -384,7 +380,7 @@ _=>self.options(ui)
         Frame::new().fill(PANEL).corner_radius(16).inner_margin(22).show(ui,|ui|{
  ui.set_width(ui.available_width());
 
-ui.label(text(format!("Updates   /   Fynroll {}",updates::VERSION),20.,WHITE).font(bold(20.)));
+ui.label(text(format!("Updates   /   Flick {}",updates::VERSION),20.,WHITE).font(bold(20.)));
 if ui.checkbox(&mut self.auto_update,"Check GitHub at startup").changed(){
 let ok=if self.auto_update{std::fs::remove_file(install::data("offline.flag"))}else{std::fs::write(install::data("offline.flag"),"Disable automatic checks")};
 if ok.is_err(){self.auto_update=!self.auto_update;self.update_note="Could not save your update preference.".into();}
