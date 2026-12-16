@@ -31,6 +31,86 @@ pub fn encoder_name() -> &'static str {
         "NVENC"
     }
 }
+// Use the exact DXGI output for the selected HMONITOR. Display numbers in
+// Settings are not DXGI indices, especially on multi-adapter systems.
+fn native_size(width: i32, height: i32, target: u32, rotation: i32) -> bool {
+    rotation == 1 && height == target as i32 && (2..=4096).contains(&width) && width % 2 == 0
+}
+fn desktop_output(handle: usize, id: &str, target: u32) -> Option<(u32, u32)> {
+    use windows::Win32::Graphics::Dxgi::*;
+    unsafe {
+        let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
+        for a in 0..32 {
+            let Ok(adapter) = factory.EnumAdapters1(a) else {
+                break;
+            };
+            if adapter.GetDesc1().ok()?.VendorId != 0x10de {
+                continue;
+            }
+            for o in 0..32 {
+                let Ok(output) = adapter.EnumOutputs(o) else {
+                    break;
+                };
+                let Ok(desc) = output.GetDesc() else { continue };
+                let r = desc.DesktopCoordinates;
+                if desc.AttachedToDesktop.as_bool()
+                    && desc.Monitor.0 as usize == handle
+                    && wide(&desc.DeviceName) == id
+                    && native_size(r.right - r.left, r.bottom - r.top, target, desc.Rotation.0)
+                {
+                    return Some((a, o));
+                }
+            }
+        }
+        None
+    }
+}
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum CaptureMode {
+    #[default]
+    Auto,
+    Graphics,
+    Software,
+}
+impl CaptureMode {
+    pub fn after_failure(
+        used_desktop: bool,
+        gpu: bool,
+        frames: i32,
+        fps: u32,
+        exited: bool,
+    ) -> Self {
+        if frames >= fps as i32 * 5 {
+            return Self::Auto;
+        }
+        if used_desktop {
+            return Self::Graphics;
+        }
+        if gpu && exited {
+            Self::Software
+        } else {
+            Self::Auto
+        }
+    }
+}
+#[test]
+fn native_capture_limits() {
+    assert!(native_size(3440, 1440, 1440, 1));
+    assert!(native_size(1920, 1080, 1080, 1));
+    assert!(!native_size(3440, 1440, 1080, 1));
+    assert!(!native_size(1920, 1080, 1080, 2));
+    assert!(!native_size(5120, 1440, 1440, 1));
+}
+#[test]
+fn transient_loss_does_not_disable_nvenc() {
+    use CaptureMode::*;
+    let retry = CaptureMode::after_failure;
+    assert_eq!(retry(true, true, 0, 60, true), Graphics);
+    assert_eq!(retry(false, true, 0, 60, false), Auto);
+    assert_eq!(retry(false, true, 0, 60, true), Software);
+    assert_eq!(retry(false, false, 0, 60, true), Auto);
+    assert_eq!(retry(false, true, 900, 60, true), Auto);
+}
 struct Source {
     label: String,
     id: String,
@@ -202,6 +282,7 @@ pub struct Session {
     done: Arc<AtomicBool>,
     failed: Arc<AtomicBool>,
     gpu: bool,
+    desktop: bool,
 }
 impl Session {
     pub fn start(
@@ -216,6 +297,7 @@ impl Session {
         dir: &str,
         cursor: bool,
         game: Option<&crate::games::Game>,
+        mode: CaptureMode,
     ) -> Result<Self> {
         let (w, h) = RESOLUTIONS[q];
         let rate = bitrate(q, fps);
@@ -241,11 +323,25 @@ impl Session {
             let key = if monitor { "hmonitor" } else { "hwnd" };
             (format!("gfxcapture={key}={}:capture_cursor={cursor}:width={w}:height={h}:resize_mode=scale_aspect:max_framerate={fps}:output_fmt=bgra",source.handle),source.pid,source.handle)
         };
-        let gpu = !CPU.load(Relaxed);
+        let gpu = mode != CaptureMode::Software;
+        let desktop = if monitor && gpu && mode == CaptureMode::Auto {
+            desktop_output(handle, id, h)
+        } else {
+            None
+        };
         let mut cmd = command(&e.0);
-        let filter = if kind == "pattern" {
-            input
-        } else if gpu {
+        let filter = if let Some((adapter, output)) = desktop {
+            cmd.args([
+                "-init_hw_device",
+                &format!("d3d11va=cap:{adapter}"),
+                "-filter_hw_device",
+                "cap",
+            ]);
+            format!(
+                "ddagrab=output_idx={output}:draw_mouse={}:framerate={fps}:output_fmt=bgra",
+                u8::from(cursor)
+            )
+        } else if gpu || kind == "pattern" {
             input
         } else {
             format!("{input},hwdownload,format=bgra,format=yuv420p")
@@ -357,16 +453,24 @@ impl Session {
         let size = limit.clone();
         thread::spawn(move || {
             let mut pkt = [0; 188];
+            #[cfg(test)]
+            let discard = std::env::var_os("FLICK_TIMING_ONLY").is_some();
+            #[cfg(not(test))]
+            let discard = false;
             let mut frames = 0;
             while output.read_exact(&mut pkt).is_ok() && pkt[0] == 0x47 {
-                r.lock().unwrap().read(&pkt, frames, size.load(Relaxed));
+                if !discard {
+                    r.lock().unwrap().read(&pkt, frames, size.load(Relaxed));
+                }
                 if pkt[1] & 0x5f == 0x41 && pkt[2] == 0 {
                     frames += 1;
                     n.store(frames, Relaxed);
                 }
             }
         });
+        CPU.store(!gpu, Relaxed);
         Ok(Self {
+            desktop: desktop.is_some(),
             source: (handle, pid),
             child: Mutex::new(child),
             ring,
@@ -386,6 +490,17 @@ impl Session {
     }
     pub fn picture(&self) -> bool {
         self.frames() > 0
+    }
+    pub fn retry_mode(&self) -> CaptureMode {
+        let exited = self
+            .child
+            .lock()
+            .unwrap()
+            .try_wait()
+            .ok()
+            .flatten()
+            .is_some();
+        CaptureMode::after_failure(self.desktop, self.gpu, self.frames(), self.fps, exited)
     }
     pub fn active(&self) -> bool {
         self.child.lock().unwrap().try_wait().ok() == Some(None) && !self.failed.load(Relaxed)
@@ -449,13 +564,6 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         let child = self.child.get_mut().unwrap();
-        if self.gpu
-            && self.count.load(Relaxed) == 0
-            && (child.try_wait().ok().flatten().is_some()
-                || self.since.elapsed() > Duration::from_secs(7))
-        {
-            CPU.store(true, Relaxed);
-        }
         let _ = child.kill();
         let _ = child.wait();
     }
@@ -463,10 +571,52 @@ impl Drop for Session {
 
 #[test]
 #[ignore]
+fn desktop_timing() -> Result<()> {
+    ensure!(
+        std::env::var_os("FLICK_TIMING_ONLY").is_some(),
+        "Timing test requires explicit opt-in"
+    );
+    let id = std::env::var("FLICK_TEST_DISPLAY")?;
+    let engine = Engine(PathBuf::from(
+        std::env::var_os("FLICK_TEST_ENCODER").context("Missing encoder")?,
+    ));
+    let s = Session::start(
+        &engine,
+        "monitor_capture",
+        &id,
+        "",
+        "",
+        2,
+        60,
+        1,
+        ".",
+        true,
+        None,
+        CaptureMode::Auto,
+    )?;
+    ensure!(s.desktop, "Native monitor route unavailable");
+    thread::sleep(Duration::from_secs(2));
+    let mut before = s.frames();
+    for _ in 0..3 {
+        thread::sleep(Duration::from_secs(4));
+        let now = s.frames();
+        println!("Frames in four seconds: {}", now - before);
+        ensure!(s.active() && now - before >= 224, "Capture slowed");
+        before = now;
+    }
+    ensure!(s.ring.lock().unwrap().tail.is_empty(), "Unexpected buffer");
+    Ok(())
+}
+#[test]
+#[ignore]
 fn replay_media() -> Result<()> {
     let dir = std::env::var("FYNROLL_TEST_RUNTIME")?;
     std::env::set_current_dir(&dir)?;
-    CPU.store(std::env::var_os("FYNROLL_CPU").is_some(), Relaxed);
+    let mode = if std::env::var_os("FYNROLL_CPU").is_some() {
+        CaptureMode::Software
+    } else {
+        CaptureMode::Auto
+    };
     let engine = Engine::init()?;
     let long = std::env::var_os("FYNROLL_LONG_TEST").is_some();
     let s = if std::env::var_os("FYNROLL_WINDOW_TEST").is_some() {
@@ -519,6 +669,7 @@ fn replay_media() -> Result<()> {
             &dir,
             false,
             Some(&game),
+            mode,
         )?
     } else {
         Session::start(
@@ -533,6 +684,7 @@ fn replay_media() -> Result<()> {
             &dir,
             true,
             None,
+            mode,
         )?
     };
     thread::sleep(Duration::from_secs(if long { 63 } else { 5 }));

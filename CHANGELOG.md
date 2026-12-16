@@ -1,5 +1,11 @@
 # Changes
 
+## 0.9.1 · 2026-12-16
+
+- Screen mode now uses DXGI Desktop Duplication with NVENC on compatible NVIDIA displays at native height. A 3440×1440 display at 1440p records the full ultrawide frame. Resized captures and Program mode continue to use Windows Graphics Capture.
+- A capture interruption no longer disables NVENC for the rest of the app session. Flick retries the graphics capture path when Desktop Duplication fails to start and rechecks hardware encoding on source changes.
+- Added tests for display matching, recovery after interruptions and live frame timing.
+
 ## 0.9.0 · 2026-12-16
 
 - Fynroll is now Flick. Look for **Flick by Tithiss** in the Windows installer and Start menu. The app, tray and clip popup now use the new name.

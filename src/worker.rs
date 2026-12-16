@@ -219,6 +219,7 @@ pub fn spawn(
         }
         emit(Event::Devices(devices));
         let mut session: Option<Session> = None;
+        let mut mode = CaptureMode::Auto;
         let mut config = Config::default();
         let mut hk = Registered::default();
         let mut last_frame = (0, Instant::now());
@@ -263,6 +264,7 @@ pub fn spawn(
                 }
                 Some(Cmd::Apply(id, next)) => {
                     revision = id;
+                    mode = CaptureMode::Auto;
                     if next.id != manual.id
                         || !next.follows()
                         || next.options.extra_games != manual.options.extra_games
@@ -314,6 +316,7 @@ pub fn spawn(
                 let alive = follow.active.as_ref().is_some_and(|g| g.alive());
                 let front = games::foreground(&manual.options.extra_games);
                 if follow.update(front, alive) {
+                    mode = CaptureMode::Auto;
                     let next = manual.target(&follow);
                     emit(Event::Focus(
                         revision,
@@ -390,6 +393,7 @@ pub fn spawn(
                             &stage.to_string_lossy(),
                             c.options.cursor,
                             follow.active.as_ref(),
+                            mode,
                         )
                     };
                     match start() {
@@ -441,6 +445,9 @@ pub fn spawn(
                     || last_frame.1.elapsed().as_secs() > 8
                     || (!state.1 && s.since.elapsed().as_secs() > 8 && pending.is_none())
                 {
+                    if change.is_none() {
+                        mode = s.retry_mode();
+                    }
                     stop = true;
                     emit(Event::Error(
                         "Capture interrupted. Reconnecting automatically…".into(),
@@ -470,6 +477,9 @@ pub fn spawn(
                     .is_some_and(|p| p.0.elapsed().as_secs() > 20)
                 {
                     pending = None;
+                    if change.is_none() {
+                        mode = s.retry_mode();
+                    }
                     stop = true;
                     emit(Event::Error(
                         "Save timed out. Check free disk space and the buffer folder.".into(),
