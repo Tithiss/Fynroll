@@ -1,5 +1,12 @@
 # Changes
 
+## 0.10.0 · 2026-12-16
+
+- Choose **Automatic**, **GPU** or **CPU** in Settings → Capture → Video encoder. Flick shows the encoder actually in use and remembers your preference.
+- Automatic checks hardware with synthetic video, prefers a GPU encoder that meets the FPS target, and tests alternatives after sustained slowdowns. GPU mode prefers hardware with a CPU safety fallback. CPU mode stays on x264.
+- Failed MP4 exports no longer stop a healthy recording. Pressing a shortcut while a save is in progress now shows a busy message instead of queuing a delayed clip.
+- Ignore outdated replay status after capture changes. Existing settings default to Automatic.
+
 ## 0.9.1 · 2026-12-16
 
 - Screen mode now uses DXGI Desktop Duplication with NVENC on compatible NVIDIA displays at native height. A 3440×1440 display at 1440p records the full ultrawide frame. Resized captures and Program mode continue to use Windows Graphics Capture.

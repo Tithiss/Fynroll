@@ -57,7 +57,17 @@ Click a duration to set the **Save clip** button. New longer replays need time t
 
 ## Quality and performance
 
-Choose **720p, 1080p or 1440p** independently of **24, 30, 60 or 120 FPS**. Flick uses NVIDIA NVENC when available and falls back to CPU encoding with x264. If the game slows down, try 720p at 30 FPS first. Actual frame rates depend on the source, hardware and GPU load.
+Choose **720p, 1080p or 1440p** independently of **24, 30, 60 or 120 FPS**. If the game slows down, try 720p at 30 FPS first. Actual frame rates depend on the source, hardware and GPU load.
+
+Under **Settings → Capture → Video encoder**, you can see which encoder is active and choose how Flick starts each replay.
+
+| Mode | Behavior |
+| --- | --- |
+| **Automatic** (default) | Tests available hardware with a local synthetic video. Prefers a GPU that can sustain your target FPS to leave CPU time for the game. If the hardware falls short, it checks x264 and favors it when materially faster. |
+| **GPU** | Prefers a working NVIDIA NVENC, AMD AMF or Intel Quick Sync encoder. Falls back to CPU if hardware encoding is unavailable. |
+| **CPU** | Keeps encoding on x264. Screen capture itself still uses Windows graphics APIs. |
+
+Automatic checks encoded output over three consecutive four-second intervals. If throughput stays below 78% of your target, Flick tests an alternative before switching. It can also retry hardware after a fallback. It waits for active exports and uses a two-minute cooldown after a switch. **An encoder change starts a fresh replay.** Output frame counts include repeated frames and cannot measure the game's own FPS. Synthetic tests use no screen or audio input.
 
 On compatible NVIDIA displays, Screen mode uses Desktop Duplication when the selected height matches the monitor. This keeps the native width up to 4096 pixels, including 3440×1440 ultrawide at 1440p. Program mode and scaled captures use Windows Graphics Capture.
 

@@ -1,4 +1,5 @@
 use crate::{
+    encoding::{Monitor, Preference, Selector},
     engine::*,
     games, library,
     notify::Feedback,
@@ -70,6 +71,7 @@ pub struct Config {
 #[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Options {
+    pub encoder: Preference,
     pub auto_game: bool,
     pub cursor: bool,
     pub extra_games: Vec<String>,
@@ -79,6 +81,7 @@ pub struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
+            encoder: Preference::Automatic,
             auto_game: true,
             cursor: true,
             extra_games: vec![],
@@ -113,6 +116,7 @@ impl Config {
             && self.mic == other.mic
             && self.q == other.q
             && self.fps == other.fps
+            && self.options.encoder == other.options.encoder
             && self.options.cursor == other.options.cursor
             && self.follows() == other.follows()
             && self.options.extra_games == other.options.extra_games
@@ -128,8 +132,9 @@ pub enum Cmd {
 pub enum Event {
     Devices(Devices),
     Focus(u64, Option<String>),
-    Started(u64, [bool; 4]),
-    Status(u32, bool),
+    Started(u64, [bool; 4], CaptureMode),
+    Busy,
+    Status(u64, u32, bool),
     Saving,
     Bindings(u64, [bool; 4]),
     Saved(String),
@@ -190,7 +195,7 @@ pub fn spawn(
     let handle = thread::spawn(move || {
         let emit = |ev| {
             match &ev {
-                Event::Started(_, _) => crate::tray::status(true),
+                Event::Started(..) => crate::tray::status(true),
                 Event::Stopped(_) => crate::tray::status(false),
                 _ => {}
             }
@@ -219,12 +224,15 @@ pub fn spawn(
         }
         emit(Event::Devices(devices));
         let mut session: Option<Session> = None;
-        let mut mode = CaptureMode::Auto;
+        let mut selector = Selector::default();
+        let mut monitor = Monitor::new(false);
+        let mut mode = None;
+        let mut last_switch = None::<Instant>;
         let mut config = Config::default();
         let mut hk = Registered::default();
         let mut last_frame = (0, Instant::now());
         let mut retry_key = Instant::now();
-        let mut pending: Option<(Instant, String, String, u32)> = None;
+        let mut pending: Option<(String, String, u32)> = None;
         let mut last = None;
         let mut quitting = false;
         let mut revision = 1;
@@ -264,7 +272,11 @@ pub fn spawn(
                 }
                 Some(Cmd::Apply(id, next)) => {
                     revision = id;
-                    mode = CaptureMode::Auto;
+                    if next.options.encoder != manual.options.encoder {
+                        selector.invalidate();
+                    }
+                    mode = None;
+                    last_switch = None;
                     if next.id != manual.id
                         || !next.follows()
                         || next.options.extra_games != manual.options.extra_games
@@ -316,7 +328,8 @@ pub fn spawn(
                 let alive = follow.active.as_ref().is_some_and(|g| g.alive());
                 let front = games::foreground(&manual.options.extra_games);
                 if follow.update(front, alive) {
-                    mode = CaptureMode::Auto;
+                    mode = None;
+                    last_switch = None;
                     let next = manual.target(&follow);
                     emit(Event::Focus(
                         revision,
@@ -364,6 +377,9 @@ pub fn spawn(
                         continue;
                     }
 
+                    let selected = mode.take().unwrap_or_else(|| {
+                        selector.select(&engine.0, c.q, c.fps, c.options.encoder)
+                    });
                     let start = || -> anyhow::Result<Session> {
                         std::fs::create_dir_all(&stage)?;
                         anyhow::ensure!(
@@ -393,11 +409,14 @@ pub fn spawn(
                             &stage.to_string_lossy(),
                             c.options.cursor,
                             follow.active.as_ref(),
-                            mode,
+                            selected,
                         )
                     };
                     match start() {
                         Ok(s) => {
+                            monitor = Monitor::new(
+                                selected == CaptureMode::Software && last_switch.is_none(),
+                            );
                             session = Some(s);
                             config = c;
                             last_frame = (0, Instant::now());
@@ -405,7 +424,7 @@ pub fn spawn(
                             emit(Event::Devices(devices));
                             last = None;
                             hk.register(&config.keys);
-                            emit(Event::Started(revision, hk.active));
+                            emit(Event::Started(revision, hk.active, selected));
                         }
                         Err(e) => {
                             idle();
@@ -428,8 +447,19 @@ pub fn spawn(
                         emit(Event::Bindings(revision, hk.active));
                     }
                 }
-                if save.is_none() && pending.is_none() && change.is_none() && !quitting {
-                    save = hk.poll();
+                if !quitting {
+                    let mut pressed = false;
+                    while let Some(duration) = hk.poll() {
+                        if pending.is_some() {
+                            pressed = true;
+                        } else if change.is_none() && save.is_none() {
+                            save = Some(duration);
+                        }
+                    }
+                    if pending.is_some() && (pressed || save.is_some()) {
+                        save = None;
+                        emit(Event::Busy);
+                    }
                 }
                 let frames = s.frames();
                 if frames != last_frame.0 {
@@ -438,7 +468,7 @@ pub fn spawn(
                 let seconds = s.available();
                 let state = (seconds, s.picture());
                 if last != Some(state) {
-                    emit(Event::Status(seconds, state.1));
+                    emit(Event::Status(revision, seconds, state.1));
                     last = Some(state);
                 }
                 if !s.active()
@@ -446,16 +476,32 @@ pub fn spawn(
                     || (!state.1 && s.since.elapsed().as_secs() > 8 && pending.is_none())
                 {
                     if change.is_none() {
-                        mode = s.retry_mode();
+                        selector.invalidate();
+                        let retry = s.retry_mode();
+                        mode = if config.options.encoder == Preference::Cpu {
+                            Some(CaptureMode::Software)
+                        } else if retry == CaptureMode::Auto {
+                            None
+                        } else {
+                            Some(retry)
+                        };
                     }
                     stop = true;
                     emit(Event::Error(
                         "Capture interrupted. Reconnecting automatically…".into(),
                     ));
                 }
-                if pending.is_some() && s.saved() {
-                    let (_, name, detail, length) = pending.take().unwrap();
-                    match library::finish(&dir, &stage, &name, &detail) {
+                if let Some((ok, (name, detail, length))) =
+                    s.saved().and_then(|ok| pending.take().map(|p| (ok, p)))
+                {
+                    let result = if ok {
+                        library::finish(&dir, &stage, &name, &detail)
+                    } else {
+                        Err(anyhow::anyhow!(
+                            "Could not export MP4. Check free disk space. Replay continues."
+                        ))
+                    };
+                    match result {
                         Ok(n) => {
                             crate::notify::show(
                                 length,
@@ -472,18 +518,22 @@ pub fn spawn(
                         Err(e) => emit(Event::Error(e.to_string())),
                     }
                 }
-                if pending
-                    .as_ref()
-                    .is_some_and(|p| p.0.elapsed().as_secs() > 20)
+                if !stop
+                    && !quitting
+                    && save.is_none()
+                    && change.is_none()
+                    && pending.is_none()
+                    && config.options.encoder == Preference::Automatic
+                    && last_switch.is_none_or(|t| t.elapsed() >= Duration::from_secs(120))
                 {
-                    pending = None;
-                    if change.is_none() {
-                        mode = s.retry_mode();
+                    if let Some(next) =
+                        monitor.tick(&engine.0, s.mode, config.q, config.fps, frames)
+                    {
+                        selector.invalidate();
+                        mode = Some(next);
+                        last_switch = Some(Instant::now());
+                        change = Some((Instant::now(), Some(config.clone())));
                     }
-                    stop = true;
-                    emit(Event::Error(
-                        "Save timed out. Check free disk space and the buffer folder.".into(),
-                    ));
                 }
                 if save.is_some() && change.is_none() && pending.is_none() && !stop && !quitting {
                     if seconds == 0 {
@@ -495,12 +545,7 @@ pub fn spawn(
                             Ok(length) => {
                                 let (n, d) = identity(&config);
 
-                                pending = Some((
-                                    Instant::now(),
-                                    n,
-                                    format!("{d}\nseconds={length}"),
-                                    length,
-                                ));
+                                pending = Some((n, format!("{d}\nseconds={length}"), length));
                                 emit(Event::Saving)
                             }
                             Err(e) => emit(Event::Error(e.to_string())),
@@ -535,6 +580,28 @@ pub fn spawn(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn encoder_preferences() {
+        let c = crate::settings::first(&Devices::default());
+        let mut old = serde_json::to_value(&c).unwrap();
+        old["options"].as_object_mut().unwrap().remove("encoder");
+        assert_eq!(
+            serde_json::from_value::<Config>(old)
+                .unwrap()
+                .options
+                .encoder,
+            Preference::Automatic
+        );
+        for pref in [Preference::Cpu, Preference::Gpu] {
+            let mut next = c.clone();
+            next.options.encoder = pref;
+            assert!(!next.same_capture(&c));
+            assert_eq!(
+                serde_json::from_slice::<Config>(&serde_json::to_vec(&next).unwrap()).unwrap(),
+                next
+            );
+        }
+    }
     #[test]
     fn screen_is_pinned_and_program_resumes() {
         let mut c = crate::settings::first(&Devices::default());

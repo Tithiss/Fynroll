@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
-        atomic::{AtomicBool, AtomicI32, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicI32, Ordering, Ordering::Relaxed},
         mpsc, Arc, Mutex,
     },
     thread,
@@ -22,14 +22,6 @@ pub const RATES: [u32; 4] = [24, 30, 60, 120];
 pub fn bitrate(q: usize, fps: u32) -> u32 {
     let row = RATES.iter().position(|&n| n == fps).unwrap();
     [[4, 5, 8, 14], [8, 9, 15, 26], [13, 15, 25, 42]][q][row] * 1000
-}
-static CPU: AtomicBool = AtomicBool::new(false);
-pub fn encoder_name() -> &'static str {
-    if CPU.load(Relaxed) {
-        "CPU (x264)"
-    } else {
-        "NVENC"
-    }
 }
 // Use the exact DXGI output for the selected HMONITOR. Display numbers in
 // Settings are not DXGI indices, especially on multi-adapter systems.
@@ -70,6 +62,8 @@ pub enum CaptureMode {
     #[default]
     Auto,
     Graphics,
+    Amd,
+    Intel,
     Software,
 }
 impl CaptureMode {
@@ -204,14 +198,14 @@ fn sources(monitor: bool) -> Vec<Source> {
     }
     out
 }
-fn command(path: &Path) -> Command {
+pub(crate) fn command(path: &Path) -> Command {
     let mut cmd = Command::new(path);
     cmd.creation_flags(0x08000000)
         .args(["-hide_banner", "-loglevel", "error", "-nostdin"])
         .stderr(Stdio::null());
     cmd
 }
-pub struct Engine(PathBuf);
+pub struct Engine(pub(crate) PathBuf);
 impl Engine {
     pub fn init() -> Result<Self> {
         let _ = wasapi::initialize_mta();
@@ -279,7 +273,8 @@ pub struct Session {
     limit: Arc<AtomicI32>,
     exe: PathBuf,
     dir: PathBuf,
-    done: Arc<AtomicBool>,
+    export: Arc<std::sync::atomic::AtomicU8>,
+    pub mode: CaptureMode,
     failed: Arc<AtomicBool>,
     gpu: bool,
     desktop: bool,
@@ -300,7 +295,6 @@ impl Session {
         mode: CaptureMode,
     ) -> Result<Self> {
         let (w, h) = RESOLUTIONS[q];
-        let rate = bitrate(q, fps);
         let monitor = kind == "monitor_capture";
         let (input, pid, handle) = if cfg!(test) && kind == "pattern" {
             (format!("testsrc2=size={w}x{h}:rate={fps},realtime"), 0, 0)
@@ -341,6 +335,12 @@ impl Session {
                 "ddagrab=output_idx={output}:draw_mouse={}:framerate={fps}:output_fmt=bgra",
                 u8::from(cursor)
             )
+        } else if mode == CaptureMode::Intel {
+            if kind == "pattern" {
+                format!("{input},format=nv12")
+            } else {
+                format!("{input},hwdownload,format=bgra,format=nv12")
+            }
         } else if gpu || kind == "pattern" {
             input
         } else {
@@ -370,43 +370,8 @@ impl Session {
             "-fps_mode",
             "cfr",
         ]);
-        if gpu {
-            cmd.args([
-                "-c:v",
-                "h264_nvenc",
-                "-preset",
-                "p3",
-                "-tune",
-                "ll",
-                "-rc",
-                "cbr",
-                "-zerolatency",
-                "1",
-            ]);
-        } else {
-            cmd.args([
-                "-c:v",
-                "libx264",
-                "-preset",
-                "ultrafast",
-                "-tune",
-                "zerolatency",
-                "-sc_threshold",
-                "0",
-            ]);
-        }
-        let rate = format!("{rate}k");
+        mode.configure(&mut cmd, q, fps);
         cmd.args([
-            "-b:v",
-            &rate,
-            "-maxrate",
-            &rate,
-            "-bufsize",
-            &rate,
-            "-g",
-            &(fps / 2).to_string(),
-            "-bf",
-            "0",
             "-c:a",
             "aac",
             "-b:a",
@@ -468,7 +433,6 @@ impl Session {
                 }
             }
         });
-        CPU.store(!gpu, Relaxed);
         Ok(Self {
             desktop: desktop.is_some(),
             source: (handle, pid),
@@ -480,7 +444,8 @@ impl Session {
             since: Instant::now(),
             exe: e.0.clone(),
             dir: dir.into(),
-            done: Arc::new(AtomicBool::new(false)),
+            export: Arc::new(std::sync::atomic::AtomicU8::new(0)),
+            mode,
             failed,
             gpu,
         })
@@ -500,7 +465,13 @@ impl Session {
             .ok()
             .flatten()
             .is_some();
-        CaptureMode::after_failure(self.desktop, self.gpu, self.frames(), self.fps, exited)
+        let next =
+            CaptureMode::after_failure(self.desktop, self.gpu, self.frames(), self.fps, exited);
+        if next == CaptureMode::Auto && matches!(self.mode, CaptureMode::Intel | CaptureMode::Amd) {
+            self.mode
+        } else {
+            next
+        }
     }
     pub fn active(&self) -> bool {
         self.child.lock().unwrap().try_wait().ok() == Some(None) && !self.failed.load(Relaxed)
@@ -521,7 +492,12 @@ impl Session {
             let length = (((now - start) as u32 + self.fps / 2) / self.fps).clamp(1, seconds);
             (bytes, length)
         };
+        self.export_mp4(bytes)?;
+        Ok(length)
+    }
+    fn export_mp4(&self, bytes: Vec<Arc<Vec<u8>>>) -> Result<()> {
         let out = self.dir.join("replay.mp4");
+        ensure!(!out.try_exists()?, "An earlier clip still needs recovery.");
         let mut child = command(&self.exe)
             .args([
                 "-n",
@@ -543,22 +519,38 @@ impl Session {
             .arg(&out)
             .stdin(Stdio::piped())
             .spawn()?;
-        let done = self.done.clone();
-        let failed = self.failed.clone();
+        let export = self.export.clone();
+        let mut pipe = child.stdin.take().unwrap();
         thread::spawn(move || {
-            let mut pipe = child.stdin.take().unwrap();
-            let wrote = bytes.iter().all(|b| pipe.write_all(b).is_ok());
-            drop(pipe);
-            if !child.wait().is_ok_and(|s| s.success()) || !wrote {
+            let writer = thread::spawn(move || bytes.iter().all(|b| pipe.write_all(b).is_ok()));
+            let start = Instant::now();
+            let success = loop {
+                match child.try_wait() {
+                    Ok(Some(exit)) => break exit.success(),
+                    Ok(None) if start.elapsed() < Duration::from_secs(20) => {
+                        thread::sleep(Duration::from_millis(25))
+                    }
+                    _ => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break false;
+                    }
+                }
+            };
+            let ok = writer.join().unwrap_or(false) && success;
+            if !ok {
                 let _ = std::fs::remove_file(out);
-                failed.store(true, Relaxed);
             }
-            done.store(true, Relaxed);
+            export.store(if ok { 1 } else { 2 }, Ordering::Release);
         });
-        Ok(length)
+        Ok(())
     }
-    pub fn saved(&self) -> bool {
-        self.done.swap(false, Relaxed)
+    pub fn saved(&self) -> Option<bool> {
+        match self.export.swap(0, Ordering::Acquire) {
+            1 => Some(true),
+            2 => Some(false),
+            _ => None,
+        }
     }
 }
 impl Drop for Session {
@@ -690,16 +682,39 @@ fn replay_media() -> Result<()> {
     thread::sleep(Duration::from_secs(if long { 63 } else { 5 }));
     println!(
         "{} frames {} parts {}",
-        encoder_name(),
+        s.mode.name(),
         s.frames(),
         s.ring.lock().unwrap().parts.len()
     );
     ensure!(s.frames() > 90, "missing frames");
+    if std::env::var_os("FLICK_TEST_BAD_EXPORT").is_some() {
+        let before = s.frames();
+        s.export_mp4(vec![Arc::new(vec![0; 1880])])?;
+        let limit = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(ok) = s.saved() {
+                ensure!(
+                    !ok && !Path::new("replay.mp4").exists(),
+                    "Invalid export kept"
+                );
+                break;
+            }
+            ensure!(Instant::now() < limit, "Failed export timed out");
+            thread::sleep(Duration::from_millis(25));
+        }
+        thread::sleep(Duration::from_millis(250));
+        ensure!(
+            s.active() && s.frames() > before,
+            "Bad export stopped capture"
+        );
+        println!("Failed export isolated. Retrying on same capture session.");
+    }
     for &seconds in if long { &[30, 60][..] } else { &[3][..] } {
         let length = s.save(seconds)?;
         ensure!(length == seconds, "wrong duration {length}");
         for _ in 0..200 {
-            if s.saved() {
+            if let Some(ok) = s.saved() {
+                ensure!(ok, "Export failed");
                 break;
             }
             thread::sleep(Duration::from_millis(100));

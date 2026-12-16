@@ -29,6 +29,8 @@ update checks before opening the app. You can also disable them in Settings.
 
 Capture starts automatically on your main screen with PC audio, mic off.
 Choose resolution and frame rate separately in Settings > Capture.
+Video encoder defaults to Automatic. GPU prefers hardware with a CPU
+backup. CPU keeps x264 selected. Switching encoders resets unsaved history.
 Program mode can follow games. Disable Follow foreground games to lock
 one program. Screen mode stays on the selected monitor. A source change
 starts a fresh replay. Use Filter by game in the library to browse clips.

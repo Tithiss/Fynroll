@@ -511,8 +511,9 @@ impl App {
             self.note.clone()
         } else {
             format!(
-                "{source}   /   {height}p {fps} fps   /   {} s",
-                self.c.seconds
+                "{source}   /   {height}p {fps} fps   /   {} s   /   {}",
+                self.c.seconds,
+                self.encoder.map_or("Starting", |m| m.name())
             )
         };
         let end = r.right() - 206.;

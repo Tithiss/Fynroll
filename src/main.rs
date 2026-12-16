@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 mod design;
 use design::*;
+mod encoding;
 mod engine;
 mod games;
 mod install;
@@ -108,6 +109,7 @@ struct App {
     clips: Vec<Clip>,
     devices: Devices,
     c: Config,
+    encoder: Option<engine::CaptureMode>,
     loaded: bool,
     edited_during_startup: bool,
     active: bool,
@@ -291,6 +293,7 @@ impl App {
             dir,
             devices: Devices::default(),
             c,
+            encoder: None,
             loaded: false,
             edited_during_startup: false,
             active: false,
@@ -373,7 +376,7 @@ impl App {
                         }
                     }
                 }
-                Event::Started(id, h) => {
+                Event::Started(id, h, mode) => {
                     if id != self.revision {
                         continue;
                     }
@@ -381,6 +384,7 @@ impl App {
                     self.picture = false;
                     self.waiting = false;
                     self.active = true;
+                    self.encoder = Some(mode);
                     self.registered = h;
                     self.rebinding = false;
                     self.note = "Replay active.".into();
@@ -392,11 +396,13 @@ impl App {
                     }
                     self.waiting = false;
                     self.active = false;
+                    self.encoder = None;
+                    self.picture = false;
                     self.saving = false;
                     self.secs = 0;
                 }
-                Event::Status(n, p) => {
-                    if self.waiting {
+                Event::Status(id, n, p) => {
+                    if self.waiting || id != self.revision {
                         continue;
                     }
                     self.secs = n;
@@ -411,6 +417,11 @@ impl App {
                         self.registered = keys;
                         self.rebinding = false;
                     }
+                }
+                Event::Busy => {
+                    self.note =
+                        "Still saving the previous clip. Press again when it finishes.".into();
+                    self.bad = true;
                 }
                 Event::Saving => {
                     self.saving = true;
@@ -571,11 +582,32 @@ impl App {
             label(ui, "FRAME RATE   /   FPS");
             let i = RATES.iter().position(|&n| n == self.c.fps).unwrap_or(1);
             self.c.fps = RATES[segments(ui, "fps", &["24", "30", "60", "120"], i)];
+            use encoding::Preference::*;
+            label(ui, "VIDEO ENCODER");
+            let choices = [Automatic, Gpu, Cpu];
+            let pref = &mut self.c.options.encoder;
+            *pref = choices[segments(
+                ui,
+                "encoder",
+                &["Automatic", "GPU", "CPU"],
+                choices.iter().position(|v| v == pref).unwrap_or(0),
+            )];
+            let current = self
+                .encoder
+                .filter(|_| self.active && !self.waiting && self.picture);
+            let fallback = *pref == Gpu && current == Some(engine::CaptureMode::Software);
+            let hint = match *pref {
+                Automatic => "Tests hardware support and switches if encoding falls behind.",
+                Gpu if fallback => "GPU unavailable. Recording on CPU. Select Automatic to retry.",
+                Gpu => "Prefers NVENC, AMD AMF or Intel Quick Sync. CPU is the backup.",
+                Cpu => "Uses x264 on the CPU. High frame rates can affect gameplay.",
+            };
+            ui.label(text(hint, 13., if fallback { PURPLE } else { DIM }));
             ui.add_space(4.);
             ui.label(text(
                 format!(
-                    "{} H.264   ·   {} Mbps   ·   MP4",
-                    engine::encoder_name(),
+                    "{}   ·   H.264   ·   {} Mbps   ·   MP4",
+                    current.map_or("Waiting for video", |m| m.name()),
                     engine::bitrate(self.c.q, self.c.fps) / 1000
                 ),
                 12.,
